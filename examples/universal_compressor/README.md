@@ -10,14 +10,36 @@ A complete, self-contained neural text compression project showcasing **VulTorch
 3. **Lossless Arithmetic Range Coding:**
    - Custom 32-bit integer arithmetic range encoder & decoder driven by GPU neural likelihood estimates, delivering 100% bit-exact lossless roundtrips.
 
-## Files
-- `neural_text_compressor.py`: Core model architecture, arithmetic range coder, and train/compress/decompress functions.
-- `compress_cli.py`: Production CLI tool to compress (`-c`) and decompress (`-d`) arbitrary files.
-- `test_lossless_roundtrip.py`: Verification script confirming byte-for-byte exact matches and SHA-256 parity.
-- `pretrain_universal_codec.py`: Script to pretrain a universal neural codec across multi-domain text corpora.
-- `download_benchmark_data.py`: Downloads standard compression benchmarks (e.g., enwik8 / Calgary corpus).
-- `benchmark_vs_cpu.py`: Comprehensive benchmark suite comparing VulTorch Multi-GPU against CPU compressors (LZMA, gzip).
-- `sample_book.txt`: Standard text corpus for training and compression testing.
+## Universal 1.25M Q8 QAT Neural Codec (Zero Per-File Training)
+A standalone pure-Python universal text compressor powered by a **1.25M-parameter Q8 Quantization-Aware Trained (QAT) Causal Byte Transformer**:
+- **Zero Per-File Training:** Generalizes across arbitrary multi-domain text without fine-tuning on the input file.
+- **Lives and Breathes 8-Bits:** Discrete INT8 quantized weights with Straight-Through Estimators (STE).
+- **Architecture:** `d_model=256`, `n_heads=4`, `n_layers=2`, `d_ff=384`, context window of 32 bytes, fused Slang FlashAttention, and SwiGLU feedforward blocks.
+- **Pure Python Codec:** `examples/universal_compressor/codec.py` performs batched GPU probability inference combined with a 32-bit integer arithmetic range coder, guaranteeing 100% bit-exact SHA-256 lossless roundtrips.
+
+### Running the Q8 Universal Codec
+```bash
+# Compress an arbitrary file without any training
+python3 -m examples.universal_compressor.codec -c my_document.txt -o my_document.vtc8 --device vk:0
+
+# Decompress back to original text with bit-exact SHA-256 match
+python3 -m examples.universal_compressor.codec -d my_document.vtc8 -o my_document_restored.txt --device vk:0
+
+# Verify bit-exact parity
+sha256sum my_document.txt my_document_restored.txt
+```
+
+### Files
+- `model_qat.py`: 1.25M parameter `UniversalQATTransformer`, `FakeQuantizeSTE`, and INT8 quantization routines.
+- `train_universal_qat.py`: Multi-GPU (`vk:0` + `vk:1`) DataParallel universal pretraining with live ASCII progress bar and ETA.
+- `codec.py`: Pure Python universal compressor & decompressor CLI using 32-bit arithmetic range coding.
+- `universal_model_q8.safetensors`: Pre-trained Q8 universal weights (1,250,560 parameters).
+- `neural_text_compressor.py`: Legacy single-file neural compression model.
+- `compress_cli.py`: Production CLI tool for the single-file compressor.
+- `test_lossless_roundtrip.py`: Verification script confirming byte-for-byte exact matches.
+- `pretrain_universal_codec.py`: Multi-domain pretraining utility.
+- `download_benchmark_data.py`: Downloads standard compression benchmarks.
+- `benchmark_vs_cpu.py`: Comprehensive benchmark suite comparing VulTorch against CPU compressors.
 
 ## Quick Start
 
