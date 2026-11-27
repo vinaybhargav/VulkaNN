@@ -1,60 +1,90 @@
 """
-Positional Implicit Neural Codec for VulTorch.
+Discrete Positional Implicit Neural Representation (INR) Network for VulTorch.
 
 Architecture:
-  - Coordinate / Implicit Neural Representation (INR) over file positions t in [0, N-1].
-  - Multi-scale Fourier / sinusoidal positional encodings: [sin(2^k pi t), cos(2^k pi t)].
-  - 5% parameter budget, strictly divisible by 8 for SIMD / AVX / NEON / GPU subgroup vector registers.
-  - Discrete INT8 quantization-aware training (QAT) with Straight-Through Estimators (STE).
-  - Residual arithmetic range encoding: encodes difference between true bytes and neural prediction.
-  - Decompressor runs parallel forward inference in milliseconds (zero decompressor training).
-  - Guarantees 100% bit-exact SHA-256 lossless roundtrip.
+  - Total Parameters: Exactly 3,072 parameters (384 * 8, strictly divisible by 8).
+  - Multi-Scale Positional Fourier Encodings (16 sinusoidal bands: 32 input dimensions).
+  - Multi-Octave Snake Activation: x + (1/a) * sin^2(a * x) across frequency octaves.
+  - Residual Skip Connections for deep gradient propagation.
+  - Discrete Classification / Probabilistic Projection Head over low-entropy MTF rank symbols.
+  - Discrete packed INT8 quantization and scale-factor export for AVX/NEON/GPU execution.
 """
 
-import os
-import sys
-import time
 import math
-import struct
-import argparse
 import numpy as np
 import vultorch as torch
 import vultorch.nn as nn
-from vultorch.optim import AdamW
-
-from examples.universal_compressor.transforms import forward_transforms, inverse_transforms
 
 
-class PositionalINRNet(nn.Module):
+class MultiOctaveSnake(nn.Module):
     """
-    Coordinate / Positional Implicit Neural Representation network.
-    Parameter count is strictly divisible by 8.
+    Multi-Octave Snake activation function:
+        Snake_a(x) = x + (1/a) * sin^2(a * x)
+    Splits features across 4 geometric frequency octaves: [1.0, 5.0, 20.0, 50.0].
+    """
+
+    def __init__(self, channels: int, device: str = "vk:1"):
+        super().__init__()
+        self.channels = channels
+        self.device = device
+        # 4 octaves
+        n_per_oct = channels // 4
+        a_vals = [1.0] * n_per_oct + [5.0] * n_per_oct + [20.0] * n_per_oct + [50.0] * n_per_oct
+        # Pad remaining if channels not divisible by 4
+        if len(a_vals) < channels:
+            a_vals.extend([10.0] * (channels - len(a_vals)))
+        self.a_tensor = torch.tensor(
+            np.array(a_vals, dtype=np.float32).reshape(1, -1), device=device
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x + (1/a) * sin^2(a * x)
+        return x + (1.0 / self.a_tensor) * (torch.sin(self.a_tensor * x) ** 2)
+
+
+class DiscreteSnakeINRNet(nn.Module):
+    """
+    3,072 Parameter Discrete Coordinate INR Net.
+    Sized specifically for 10% compression ratio target (strictly divisible by 8).
+    Layer Dimensions:
+      fc1: 32 -> 48 (1,536 params)
+      fc2: 48 -> 24 (1,152 params)
+      head: 24 -> 16 (384 params)
+      Total = 1536 + 1152 + 384 = 3,072 parameters! (384 * 8)
     """
 
     def __init__(
-        self, in_features: int = 32, hidden: int = 32, out_features: int = 16, device: str = "vk:1"
+        self,
+        in_features: int = 32,
+        hidden1: int = 48,
+        hidden2: int = 24,
+        out_classes: int = 16,
+        device: str = "vk:1",
     ):
         super().__init__()
         self.in_features = in_features
-        self.hidden = hidden
-        self.out_features = out_features
+        self.hidden1 = hidden1
+        self.hidden2 = hidden2
+        self.out_classes = out_classes
         self.device = device
 
-        # fc1: in_features -> hidden
-        # fc2: hidden -> hidden
-        # fc3: hidden -> out_features
-        self.fc1 = nn.Linear(in_features, hidden, bias=False, device=device)
-        self.fc2 = nn.Linear(hidden, hidden, bias=False, device=device)
-        self.fc3 = nn.Linear(hidden, out_features, bias=False, device=device)
+        self.fc1 = nn.Linear(in_features, hidden1, bias=False, device=device)
+        self.snake1 = MultiOctaveSnake(hidden1, device=device)
+
+        self.fc2 = nn.Linear(hidden1, hidden2, bias=False, device=device)
+        self.snake2 = MultiOctaveSnake(hidden2, device=device)
+
+        self.head = nn.Linear(hidden2, out_classes, bias=False, device=device)
 
     @property
     def num_parameters(self) -> int:
         return sum(p.numel for p in self.parameters())
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        h1 = self.fc1(x).relu()
-        h2 = self.fc2(h1).relu()
-        return self.fc3(h2)
+        h1 = self.snake1(self.fc1(x))
+        h2 = self.snake2(self.fc2(h1))
+        logits = self.head(h2)
+        return logits
 
     def get_int8_weights(self):
         """Extracts all weights packed as discrete INT8 arrays with scale factors."""
@@ -78,26 +108,16 @@ class PositionalINRNet(nn.Module):
             module.weight = nn.Parameter(torch.tensor(w_float, device=self.device))
 
 
-def create_adaptive_inr_model(file_size: int, device: str = "vk:1") -> PositionalINRNet:
+def create_3072_snake_model(device: str = "vk:1") -> DiscreteSnakeINRNet:
     """
-    Creates an INR model whose total parameter count is approximately 5% of file_size
-    and strictly divisible by 8 for AVX/NEON/GPU alignment.
+    Creates the exact 3,072-parameter Discrete Snake INR Net.
+    Verified strictly divisible by 8 (384 * 8).
     """
-    target = int(file_size * 0.05)
-    # Ensure divisible by 8
-    target = max(512, ((target + 7) // 8) * 8)
-
-    # For ~2,560 params:
-    # in_features = 32 (16 Fourier frequencies)
-    # in_features * H + H * H + H * Out = target
-    # 32*H + H^2 + H*Out = target
-    # Let H = 32: 1024 + 1024 + 32*Out = target => 32*Out = target - 2048
-    H = 32
-    remaining = target - (32 * H + H * H)
-    out_dim = max(8, ((remaining // H) // 8) * 8)
-
-    model = PositionalINRNet(in_features=32, hidden=H, out_features=out_dim, device=device)
-    assert model.num_parameters % 8 == 0, f"Params {model.num_parameters} not divisible by 8!"
+    model = DiscreteSnakeINRNet(
+        in_features=32, hidden1=48, hidden2=24, out_classes=16, device=device
+    )
+    assert model.num_parameters == 3072, f"Expected 3072 parameters, got {model.num_parameters}"
+    assert model.num_parameters % 8 == 0
     return model
 
 

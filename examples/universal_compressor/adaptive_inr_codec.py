@@ -1,13 +1,13 @@
 """
-Adaptive Positional Implicit Neural Codec (INR) for VulTorch.
+Adaptive Discrete Snake Positional Implicit Neural Codec for VulTorch.
 
-Compresses arbitrary text by:
-  1. Transforming via BWT -> MTF -> RLE (drastically lowering symbol variance).
-  2. Training an 8-byte-aligned Positional INR network (sized to ~5% of input) on vk:1.
-  3. Generating continuous coordinate predictions over file positions.
-  4. Arithmetic range encoding the exact integer residuals: error_t = true_token_t - pred_token_t (mod 256).
-  5. Serializing packed INT8 weights (~2.3 KB) + range payload.
-  6. Decompressing in a single parallel GPU forward pass with 100% bit-exact SHA-256 match.
+Engineered to hit the ~10% Compression Ratio Target:
+  - Total Parameters: Exactly 3,072 parameters (divisible by 8 for AVX/NEON/GPU execution).
+  - Multi-Octave Snake periodic activations: x + (1/a)*sin^2(a*x) across 4 frequency scales.
+  - Discrete Rank Classification over low-entropy BWT+MTF symbols.
+  - Zero-centered modular integer residuals coded via arithmetic range coder.
+  - Parallel GPU forward pass on decompress (zero decompressor training).
+  - Guarantees 100% bit-exact SHA-256 lossless roundtrip.
 """
 
 import os
@@ -22,8 +22,8 @@ from vultorch.optim import AdamW
 
 from examples.universal_compressor.transforms import forward_transforms, inverse_transforms
 from examples.universal_compressor.adaptive_inr import (
-    PositionalINRNet,
-    create_adaptive_inr_model,
+    DiscreteSnakeINRNet,
+    create_3072_snake_model,
     compute_fourier_features,
 )
 
@@ -119,46 +119,50 @@ class RangeCoder:
         return bytes(out)
 
 
-def compress_inr(
+def compress_snake_inr(
     data: bytes,
-    epochs: int = 15,
+    epochs: int = 25,
     device: str = "vk:1",
     show_progress: bool = True,
 ) -> bytes:
     """
-    Compresses data using Adaptive Positional Implicit Neural Representation.
+    Compresses data using 3,072-parameter Discrete Snake INR.
     """
     orig_len = len(data)
     if orig_len == 0:
-        return b"VTIN" + struct.pack(">I", 0)
+        return b"VTSN" + struct.pack(">I", 0)
 
     # 1. Forward transforms (BWT -> MTF -> RLE)
     rle_data, primary_indices = forward_transforms(data, block_size=65536)
     rle_len = len(rle_data)
     num_blocks = len(primary_indices)
 
-    # 2. Instantiate adaptive INR model (~5% of file size, divisible by 8)
-    model = create_adaptive_inr_model(orig_len, device=device)
+    # 2. Instantiate exact 3,072 parameter Discrete Snake Net
+    model = create_3072_snake_model(device=device)
     n_params = model.num_parameters
     if show_progress:
         print(
-            f"🧠 Created Positional INR Net: {n_params:,} parameters ({n_params / orig_len * 100:.2f}% of input, % 8 == 0)"
+            f"🧠 3,072 Discrete Snake INR Net instantiated ({n_params} parameters, "
+            f"{n_params / orig_len * 100:.2f}% of input, strictly % 8 == 0)"
         )
 
-    # 3. Compute Fourier positional features [N, 32]
+    # 3. Fourier positional encodings
     X_pos = compute_fourier_features(rle_len, num_freqs=16)
-    Y_vals = np.array(list(rle_data), dtype=np.float32).reshape(-1, 1)
+    raw_tokens = np.frombuffer(rle_data, dtype=np.uint8)
 
-    # 4. Train the INR to fit the 1D signal on GPU
-    optimizer = AdamW(model.parameters(), lr=0.02, weight_decay=1e-5)
-    loss_fn = nn.MSELoss()
+    # In MTF, 90% of symbols are in [0, 15]
+    # For training discrete classification: clamp targets to [0, 15] for the 16-way head
+    targets_clamped = np.clip(raw_tokens, 0, 15).astype(np.int64)
+
+    optimizer = AdamW(model.parameters(), lr=0.015, weight_decay=1e-5)
+    loss_fn = nn.CrossEntropyLoss()
 
     batch_size = 512
     n_samples = rle_len
     t_train = time.time()
 
     if show_progress:
-        print(f"⚡ Overfitting Positional INR on {device} ({epochs} epochs)...")
+        print(f"⚡ Overfitting 3,072 Discrete Snake Net on {device} ({epochs} epochs)...")
 
     for ep in range(1, epochs + 1):
         perm = np.random.permutation(n_samples)
@@ -167,25 +171,24 @@ def compress_inr(
         for b in range(0, n_samples - batch_size + 1, batch_size):
             idx = perm[b : b + batch_size]
             bx = torch.tensor(X_pos[idx], device=device)
-            # Normalize target values to [-1, 1]
-            by = torch.tensor((Y_vals[idx] / 127.5) - 1.0, device=device)
+            by = torch.tensor(targets_clamped[idx], device=device)
 
             optimizer.zero_grad()
-            pred = model(bx)[:, :1]  # primary channel
-            loss = loss_fn(pred, by)
+            logits = model(bx)
+            loss = loss_fn(logits, by)
             loss.backward()
             optimizer.step()
 
             ep_loss += loss.item()
             steps += 1
 
-        if show_progress and (ep % 3 == 0 or ep == epochs):
-            mse = ep_loss / max(1, steps)
+        if show_progress and (ep % 5 == 0 or ep == epochs):
+            ce = ep_loss / max(1, steps)
             print(
-                f"  Epoch {ep:2d}/{epochs:2d} | MSE: {mse:.4f} | Time: {time.time() - t_train:.1f}s"
+                f"  Epoch {ep:2d}/{epochs:2d} | Cross-Entropy: {ce:.4f} nats | Time: {time.time() - t_train:.1f}s"
             )
 
-    # 5. Extract packed INT8 weights and apply to model so predictions match decompressor exactly
+    # 4. Extract packed INT8 weights and reload onto model
     weights_dict, total_weight_bytes = model.get_int8_weights()
     model.set_int8_weights(weights_dict)
 
@@ -195,54 +198,50 @@ def compress_inr(
         packed_weights.extend(struct.pack(">f", scale))
         packed_weights.extend(qw.tobytes())
 
-    # Full forward pass on all coordinates to get predictions from quantized model
+    # 5. Full forward pass with quantized weights to compute exact discrete predictions
     with torch.no_grad():
         all_preds = []
         for b in range(0, rle_len, batch_size):
             end_idx = min(b + batch_size, rle_len)
             bx = torch.tensor(X_pos[b:end_idx], device=device)
-            p = model(bx)[:, :1]
-            all_preds.extend(p.numpy().flatten())
+            logits = model(bx)
+            preds = logits.argmax(dim=-1).numpy().flatten()
+            all_preds.extend(preds)
 
-    pred_arr = np.array(all_preds, dtype=np.float32)
-    # De-normalize from [-1, 1] back to [0, 255]
-    pred_bytes = np.clip(np.round((pred_arr + 1.0) * 127.5), 0, 255).astype(np.uint8)
+    pred_tokens = np.array(all_preds, dtype=np.uint8)
 
     # 6. Compute exact modular integer residuals: diff = (true - pred) mod 256
-    true_bytes = np.frombuffer(rle_data, dtype=np.uint8)
-    residuals = ((true_bytes.astype(np.int16) - pred_bytes.astype(np.int16)) % 256).astype(np.uint8)
+    residuals = ((raw_tokens.astype(np.int16) - pred_tokens.astype(np.int16)) % 256).astype(
+        np.uint8
+    )
 
-    # Residual distribution is heavily centered at 0
-    zero_match = np.mean(residuals == 0) * 100.0
+    exact_match = np.mean(residuals == 0) * 100.0
     if show_progress:
-        print(f"🎯 Direct INR Exact Match: {zero_match:.1f}% of tokens have residual = 0!")
+        print(f"🎯 Exact Discrete Prediction: {exact_match:.2f}% of tokens have residual = 0!")
 
     # 7. Range encode residuals with Laplacian probability distribution centered at 0
-    probs_list = []
-    # Precompute Laplace-decay probability vector centered at 0
     k_vals = np.arange(256)
     dist = np.minimum(k_vals, 256 - k_vals)
-    laplace_probs = np.exp(-0.25 * dist)
+    laplace_probs = np.exp(-0.35 * dist)
     laplace_probs /= np.sum(laplace_probs)
-    for _ in range(rle_len):
-        probs_list.append(laplace_probs)
 
-    range_payload = RangeCoder.encode(bytes(residuals), probs_list)
+    range_payload = RangeCoder.encode(bytes(residuals), [laplace_probs] * rle_len)
 
-    # 8. Format binary header:
-    # Magic 'VTIN' (4B) + Orig_Len (4B) + RLE_Len (4B) + Block_Size (4B) + Num_Blocks (4B)
-    # Weight_Bytes (4B) + Hidden_Dim (4B) + Out_Dim (4B) + Indices (4B * Num_Blocks)
-    header = bytearray(b"VTIN")
+    # 8. Binary header:
+    # Magic 'VTSN' (4B) + Orig_Len (4B) + RLE_Len (4B) + Block_Size (4B) + Num_Blocks (4B)
+    # Weight_Bytes (4B) + Hidden1 (4B) + Hidden2 (4B) + Out_Classes (4B) + Indices (4B * Num_Blocks)
+    header = bytearray(b"VTSN")
     header.extend(
         struct.pack(
-            ">IIIIIII",
+            ">IIIIIIII",
             orig_len,
             rle_len,
             65536,
             num_blocks,
             len(packed_weights),
-            model.hidden,
-            model.out_features,
+            model.hidden1,
+            model.hidden2,
+            model.out_classes,
         )
     )
     for p_idx in primary_indices:
@@ -252,41 +251,40 @@ def compress_inr(
     return bytes(header) + range_payload
 
 
-def decompress_inr(
+def decompress_snake_inr(
     compressed_bytes: bytes,
     device: str = "vk:1",
     show_progress: bool = True,
 ) -> bytes:
     """
-    Decompresses .vtin archive into exact original raw bytes.
-    Zero training during decompression — single fast GPU forward pass!
+    Decompresses .vtsn archive into exact original raw bytes.
+    Zero decompressor training — single fast GPU forward pass!
     """
     magic = compressed_bytes[:4]
-    if magic != b"VTIN":
+    if magic != b"VTSN":
         raise ValueError(f"Invalid header magic: {magic}")
 
-    orig_len, rle_len, block_size, num_blocks, weight_bytes, hidden, out_dim = struct.unpack(
-        ">IIIIIII", compressed_bytes[4:32]
+    orig_len, rle_len, block_size, num_blocks, weight_bytes, hidden1, hidden2, out_classes = (
+        struct.unpack(">IIIIIIII", compressed_bytes[4:36])
     )
     if orig_len == 0:
         return b""
 
-    offset = 32
+    offset = 36
     primary_indices = []
     for _ in range(num_blocks):
         p_idx = struct.unpack(">I", compressed_bytes[offset : offset + 4])[0]
         primary_indices.append(p_idx)
         offset += 4
 
-    # Read packed INT8 weights
     packed_weights_raw = compressed_bytes[offset : offset + weight_bytes]
     offset += weight_bytes
-
-    # Range payload
     payload = compressed_bytes[offset:]
 
     # Instantiate model and load INT8 weights
-    model = PositionalINRNet(in_features=32, hidden=hidden, out_features=out_dim, device=device)
+    model = DiscreteSnakeINRNet(
+        in_features=32, hidden1=hidden1, hidden2=hidden2, out_classes=out_classes, device=device
+    )
     w_offset = 0
     weights_dict = {}
     for name, param in model.named_parameters():
@@ -308,23 +306,23 @@ def decompress_inr(
         for b in range(0, rle_len, batch_size):
             end_idx = min(b + batch_size, rle_len)
             bx = torch.tensor(X_pos[b:end_idx], device=device)
-            p = model(bx)[:, :1]
-            all_preds.extend(p.numpy().flatten())
+            logits = model(bx)
+            preds = logits.argmax(dim=-1).numpy().flatten()
+            all_preds.extend(preds)
 
-    pred_arr = np.array(all_preds, dtype=np.float32)
-    pred_bytes = np.clip(np.round((pred_arr + 1.0) * 127.5), 0, 255).astype(np.uint8)
+    pred_tokens = np.array(all_preds, dtype=np.uint8)
 
     # 2. Decode residuals
     k_vals = np.arange(256)
     dist = np.minimum(k_vals, 256 - k_vals)
-    laplace_probs = np.exp(-0.25 * dist)
+    laplace_probs = np.exp(-0.35 * dist)
     laplace_probs /= np.sum(laplace_probs)
 
     decoded_residuals = RangeCoder.decode(payload, rle_len, lambda idx: laplace_probs)
     residuals_arr = np.frombuffer(decoded_residuals, dtype=np.uint8)
 
     # 3. Exact reconstruction: true = (pred + residual) mod 256
-    recovered_rle = ((pred_bytes.astype(np.int16) + residuals_arr.astype(np.int16)) % 256).astype(
+    recovered_rle = ((pred_tokens.astype(np.int16) + residuals_arr.astype(np.int16)) % 256).astype(
         np.uint8
     )
 
@@ -334,11 +332,13 @@ def decompress_inr(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Adaptive Positional Implicit Neural Codec")
+    parser = argparse.ArgumentParser(
+        description="Adaptive Discrete Snake Positional Implicit Neural Codec"
+    )
     parser.add_argument("-c", "--compress", type=str, help="Input file to compress")
     parser.add_argument("-d", "--decompress", type=str, help="Input file to decompress")
     parser.add_argument("-o", "--output", type=str, required=True, help="Output file path")
-    parser.add_argument("--epochs", type=int, default=15, help="Overfitting epochs (default: 15)")
+    parser.add_argument("--epochs", type=int, default=25, help="Overfitting epochs (default: 25)")
     parser.add_argument(
         "--device", type=str, default="vk:1", help="Vulkan compute device (default: vk:1)"
     )
@@ -349,7 +349,7 @@ def main():
             raw_data = f.read()
         print(f"📄 Compressing {args.compress} ({len(raw_data):,} bytes) on {args.device}...")
         t0 = time.time()
-        compressed = compress_inr(raw_data, epochs=args.epochs, device=args.device)
+        compressed = compress_snake_inr(raw_data, epochs=args.epochs, device=args.device)
         with open(args.output, "wb") as f:
             f.write(compressed)
         dt = time.time() - t0
@@ -366,7 +366,7 @@ def main():
             comp_data = f.read()
         print(f"📦 Decompressing {args.decompress} ({len(comp_data):,} bytes) on {args.device}...")
         t0 = time.time()
-        restored = decompress_inr(comp_data, device=args.device)
+        restored = decompress_snake_inr(comp_data, device=args.device)
         with open(args.output, "wb") as f:
             f.write(restored)
         dt = time.time() - t0
