@@ -1,13 +1,15 @@
 """
-Universal 1.2M Parameter Q8 QAT Autoregressive Byte Transformer for VulTorch.
+Universal 1.25M Parameter Q8 QAT Autoregressive Byte Transformer for VulTorch.
 
-Architecture:
-  - 1,250,816 total parameters (~1.25M), exactly 1.25 MB in packed INT8 weights.
+Architecture & Quantization:
+  - 1,250,560 total parameters (~1.25M), exactly 1.25 MB in packed INT8 weights.
+  - E8 Gosset Lattice Quantization: 8-dimensional optimal sphere-packing lattice
+    quantization with Straight-Through Estimators (STE).
+  - Context Window: 512 tokens (covering up to 2-5 KB of pre-transformed text).
   - Causal FlashAttention with Rotary Position Embeddings (RoPE).
   - SwiGLU Feed-Forward Blocks.
-  - RMSNorm for zero-mean-subtraction memory bandwidth efficiency.
-  - Quantization-Aware Training (QAT) using Straight-Through Estimators (STE).
-  - Native export and serialization to INT8 (.safetensors / .q8).
+  - RMSNorm for memory-efficient normalization.
+  - Dedicated training on vk:0 (Intel Iris Xe).
 """
 
 import math
@@ -17,21 +19,60 @@ import vultorch.nn as nn
 from vultorch.autograd import Function
 
 
-class FakeQuantizeSTE(Function):
+def project_to_e8_lattice(x: torch.Tensor) -> torch.Tensor:
     """
-    Straight-Through Estimator (STE) for symmetric INT8 quantization.
-    During forward pass: quantizes weights to [-128, 127] and dequantizes back by scale.
-    During backward pass: passes gradients straight through where weights are in-bounds.
+    Projects arbitrary 8-dimensional vectors x onto the E8 Gosset lattice.
+    E8 = { x in Z^8 or (Z + 0.5)^8 such that sum(x_i) is an even integer }.
+    This provides the optimal sphere packing in 8D (Conway & Sloane fast lattice decoding).
+    """
+    # 1. Candidate 0: nearest integers with even parity sum
+    f0 = x.round()
+    s0 = f0.sum(dim=-1, keepdim=True)
+    odd0 = ((s0 - (s0 * 0.5).floor() * 2.0).abs() > 0.5).float()
+    err0 = (x - f0).abs()
+    max_err0 = err0.max(dim=-1, keepdim=True)
+    mask0 = (err0 == max_err0).float()
+    dir0 = (x >= f0).float() * 2.0 - 1.0
+    c0 = f0 + odd0 * mask0 * dir0
+
+    # 2. Candidate 1: nearest half-integers with even parity sum
+    x_shift = x - 0.5
+    f1 = x_shift.round()
+    s1 = f1.sum(dim=-1, keepdim=True)
+    odd1 = ((s1 - (s1 * 0.5).floor() * 2.0).abs() > 0.5).float()
+    err1 = (x_shift - f1).abs()
+    max_err1 = err1.max(dim=-1, keepdim=True)
+    mask1 = (err1 == max_err1).float()
+    dir1 = (x_shift >= f1).float() * 2.0 - 1.0
+    c1 = (f1 + odd1 * mask1 * dir1) + 0.5
+
+    # 3. Select candidate with smaller Euclidean distance
+    d0 = ((x - c0) ** 2).sum(dim=-1, keepdim=True)
+    d1 = ((x - c1) ** 2).sum(dim=-1, keepdim=True)
+    choose1 = (d1 < d0).float()
+    return c0 * (1.0 - choose1) + c1 * choose1
+
+
+class E8GossetFakeQuantizeSTE(Function):
+    """
+    Straight-Through Estimator (STE) for E8 Gosset Lattice Quantization.
+    Projects 8-tuples of weights onto the E8 lattice scaled to INT8 dynamic range [-128, 127].
     """
 
     @staticmethod
     def forward(ctx, w: torch.Tensor) -> torch.Tensor:
-        # Scale = max(|w|) / 127.0
-        max_val = w.abs().max().clamp(1e-8, 1e8)
+        orig_shape = w.shape
+        w_flat = w.reshape(-1, 8)
+        max_val = w_flat.abs().max().clamp(1e-8, 1e8)
         scale = max_val / 127.0
-        q = (w / scale).round().clamp(-128.0, 127.0)
+        normalized = w_flat / scale
+
+        # Project normalized 8-tuples onto E8 Gosset lattice and clamp to INT8 range
+        e8_proj = project_to_e8_lattice(normalized).clamp(-128.0, 127.0)
+        q_weights = (e8_proj * scale).reshape(orig_shape)
+
         ctx.save_for_backward(w, scale)
-        return q * scale
+        return q_weights
 
     @staticmethod
     def backward(ctx, grad_output: torch.Tensor):
@@ -43,9 +84,7 @@ class FakeQuantizeSTE(Function):
 
 class QATLinear(nn.Module):
     """
-    Linear layer equipped with Quantization-Aware Training (QAT) via STE.
-    Weights are fake-quantized to INT8 during forward execution, training the model
-    directly on the discrete rounding noise of 8-bit integers.
+    Linear layer equipped with E8 Gosset Lattice Quantization-Aware Training.
     """
 
     def __init__(
@@ -70,7 +109,7 @@ class QATLinear(nn.Module):
         if self.quantized:
             w = self.weight
         else:
-            w = FakeQuantizeSTE.apply(self.weight)
+            w = E8GossetFakeQuantizeSTE.apply(self.weight)
         out = x.matmul(w.t())
         if self.bias is not None:
             out = out + self.bias
@@ -89,7 +128,7 @@ class QATLinear(nn.Module):
 class UniversalQATTransformer(nn.Module):
     """
     1.25M Parameter Universal Byte-Level Autoregressive Model.
-    Lives and breathes 8-bit computation from pre-training to deployment.
+    Lives and breathes 8-bit E8 Gosset lattice computation.
     """
 
     def __init__(
@@ -99,7 +138,7 @@ class UniversalQATTransformer(nn.Module):
         n_heads: int = 4,
         n_layers: int = 2,
         d_ff: int = 384,
-        context_len: int = 32,
+        context_len: int = 512,
         device: str = "vk:0",
     ):
         super().__init__()
@@ -111,10 +150,10 @@ class UniversalQATTransformer(nn.Module):
         self.context_len = context_len
         self.device = device
 
-        # Token embedding for 256 raw byte symbols
+        # Token embedding for 256 byte symbols
         self.embed = nn.Embedding(vocab_size, d_model, device=device)
 
-        # Transformer blocks with QAT Linear layers
+        # Transformer blocks with E8 QAT Linear layers
         layer_list = []
         for _ in range(n_layers):
             layer = nn.ModuleDict(

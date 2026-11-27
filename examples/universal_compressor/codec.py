@@ -41,12 +41,19 @@ def load_universal_model(weights_path: str = None, device: str = "vk:0") -> Univ
 
 
 def compress_text(
-    model: UniversalQATTransformer, data: bytes, batch_size: int = 512, device: str = "vk:0"
+    model: UniversalQATTransformer,
+    data: bytes,
+    batch_size: int = 512,
+    device: str = "vk:0",
+    show_progress: bool = True,
 ) -> bytes:
     """
     Compresses unseen data in pure Python on Vulkan GPU using frozen pre-trained weights.
     Zero training on the input data.
     """
+    import sys
+    import time
+
     K = model.context_len
     N = len(data)
     padded = bytes([0] * K) + data
@@ -57,6 +64,7 @@ def compress_text(
 
     # 2. Batched GPU inference to predict all byte probability distributions in parallel
     all_probs = []
+    t_start = time.time()
     with torch.no_grad():
         for b in range(0, N, batch_size):
             end_idx = min(b + batch_size, N)
@@ -66,6 +74,23 @@ def compress_text(
             last_logits = logits[:, -1, :]
             probs = last_logits.softmax(dim=-1).numpy()
             all_probs.extend(probs)
+
+            if show_progress and (end_idx == N or end_idx % (batch_size * 2) == 0):
+                pct = (end_idx / N) * 100.0
+                elapsed = time.time() - t_start
+                rate = end_idx / max(1e-4, elapsed)
+                rem = (N - end_idx) / max(1e-4, rate)
+                bar_len = 25
+                filled = int(bar_len * (end_idx / N))
+                bar = "█" * filled + "░" * (bar_len - filled)
+                sys.stdout.write(
+                    f"\r⚡ Compressing: [{bar}] {pct:5.1f}% ({end_idx:,}/{N:,} bytes) | {rate:,.0f} B/s | ETA: {rem:4.1f}s"
+                )
+                sys.stdout.flush()
+
+    if show_progress:
+        sys.stdout.write("\n")
+        sys.stdout.flush()
 
     # 3. Arithmetic Range Encode
     payload = RangeCoder.encode(data, all_probs)
@@ -77,11 +102,17 @@ def compress_text(
 
 
 def decompress_text(
-    model: UniversalQATTransformer, compressed_bytes: bytes, device: str = "vk:0"
+    model: UniversalQATTransformer,
+    compressed_bytes: bytes,
+    device: str = "vk:0",
+    show_progress: bool = True,
 ) -> bytes:
     """
     Decompresses binary payload back into original bytes in pure Python on Vulkan GPU.
     """
+    import sys
+    import time
+
     magic = compressed_bytes[:4]
     if magic != b"VTC8":
         raise ValueError(f"Invalid compressed header magic: {magic}")
@@ -105,6 +136,7 @@ def decompress_text(
     decoded = bytearray([0] * K)
     out_bytes = bytearray()
 
+    t_start = time.time()
     with torch.no_grad():
         for i in range(N):
             ctx = list(decoded[i : i + K])
@@ -144,6 +176,23 @@ def decompress_text(
 
             decoded.append(sym)
             out_bytes.append(sym)
+
+            if show_progress and (i + 1 == N or (i + 1) % 64 == 0):
+                pct = ((i + 1) / N) * 100.0
+                elapsed = time.time() - t_start
+                rate = (i + 1) / max(1e-4, elapsed)
+                rem = (N - (i + 1)) / max(1e-4, rate)
+                bar_len = 25
+                filled = int(bar_len * ((i + 1) / N))
+                bar = "█" * filled + "░" * (bar_len - filled)
+                sys.stdout.write(
+                    f"\r🔓 Decompressing: [{bar}] {pct:5.1f}% ({i + 1:,}/{N:,} bytes) | {rate:,.0f} B/s | ETA: {rem:4.1f}s"
+                )
+                sys.stdout.flush()
+
+    if show_progress:
+        sys.stdout.write("\n")
+        sys.stdout.flush()
 
     return bytes(out_bytes)
 
