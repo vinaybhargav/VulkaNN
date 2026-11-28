@@ -119,6 +119,7 @@ set(SLANG_KERNELS
     sgd:sgd_step
     gemm_fp16:gemm_fp16
     gemm_fp16:matmul_coopmat_fp16
+    gemm_coopmat2:matmul_coopmat2_fp16
     cast:cast_dtype
     indexing:where_kernel
     indexing:masked_fill_kernel

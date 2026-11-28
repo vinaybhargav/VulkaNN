@@ -120,12 +120,22 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     std::vector<const char *> enabled_extensions;
     bool has_atomic_float_ext = false;
     bool has_subgroup_size_ctrl_ext = false;
+    bool has_coopmat2_ext = false;
+    bool has_coopmat_maint1_ext = false;
     for (const auto &e : available_exts)
     {
         if (std::strcmp(e.extensionName, "VK_KHR_cooperative_matrix") == 0)
         {
             has_cooperative_matrix = true;
             enabled_extensions.push_back("VK_KHR_cooperative_matrix");
+        }
+        else if (std::strcmp(e.extensionName, "VK_NV_cooperative_matrix2") == 0)
+        {
+            has_coopmat2_ext = true;
+        }
+        else if (std::strcmp(e.extensionName, "VK_EXT_cooperative_matrix_maintenance1") == 0)
+        {
+            has_coopmat_maint1_ext = true;
         }
         else if (std::strcmp(e.extensionName, "VK_EXT_shader_atomic_float") == 0)
         {
@@ -179,6 +189,49 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     coop_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
     coop_features.cooperativeMatrix = VK_TRUE;
 
+    VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT coop_maint1_features{};
+    coop_maint1_features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT;
+    if (has_coopmat_maint1_ext)
+    {
+        VkPhysicalDeviceFeatures2 test_feats{};
+        test_feats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        test_feats.pNext = &coop_maint1_features;
+        vkGetPhysicalDeviceFeatures2(physical_device, &test_feats);
+        capabilities.cooperative_matrix_maintenance1 = true;
+        enabled_extensions.push_back("VK_EXT_cooperative_matrix_maintenance1");
+    }
+
+    VkPhysicalDeviceCooperativeMatrix2FeaturesNV coopmat2_features{};
+    coopmat2_features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
+    if (has_coopmat2_ext)
+    {
+        VkPhysicalDeviceFeatures2 test_feats{};
+        test_feats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        test_feats.pNext = &coopmat2_features;
+        vkGetPhysicalDeviceFeatures2(physical_device, &test_feats);
+        if (coopmat2_features.cooperativeMatrixWorkgroupScope)
+        {
+            capabilities.coopmat2_workgroup_scope = true;
+            capabilities.coopmat2_flexible_dimensions =
+                coopmat2_features.cooperativeMatrixFlexibleDimensions == VK_TRUE;
+            enabled_extensions.push_back("VK_NV_cooperative_matrix2");
+
+            VkPhysicalDeviceCooperativeMatrix2PropertiesNV cm2_props{};
+            cm2_props.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_PROPERTIES_NV;
+            VkPhysicalDeviceProperties2 props2{};
+            props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            props2.pNext = &cm2_props;
+            vkGetPhysicalDeviceProperties2(physical_device, &props2);
+            capabilities.coopmat2_max_workgroup_size =
+                cm2_props.cooperativeMatrixWorkgroupScopeMaxWorkgroupSize;
+            capabilities.coopmat2_max_dimension =
+                cm2_props.cooperativeMatrixFlexibleDimensionsMaxDimension;
+        }
+    }
+
     VkPhysicalDeviceShaderFloat16Int8Features enabled_float16{};
     enabled_float16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
     enabled_float16.shaderFloat16 = capabilities.float16_arithmetic ? VK_TRUE : VK_FALSE;
@@ -189,6 +242,16 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     {
         *chain_tail = &coop_features;
         chain_tail = &coop_features.pNext;
+    }
+    if (capabilities.cooperative_matrix_maintenance1)
+    {
+        *chain_tail = &coop_maint1_features;
+        chain_tail = &coop_maint1_features.pNext;
+    }
+    if (capabilities.coopmat2_workgroup_scope)
+    {
+        *chain_tail = &coopmat2_features;
+        chain_tail = &coopmat2_features.pNext;
     }
     if (capabilities.shader_atomic_float)
     {

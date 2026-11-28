@@ -44,6 +44,11 @@ struct DeviceCapabilities
     // A 16x16x16 f16 x f16 -> f32 cooperative-matrix configuration at subgroup
     // scope. Required by shaders/matmul_coopmat.comp.
     bool fp16_coopmat_16x16 = false;
+    bool cooperative_matrix_maintenance1 = false;
+    bool coopmat2_workgroup_scope = false;
+    bool coopmat2_flexible_dimensions = false;
+    uint32_t coopmat2_max_workgroup_size = 0;
+    uint32_t coopmat2_max_dimension = 0;
 };
 
 struct DeviceInfo

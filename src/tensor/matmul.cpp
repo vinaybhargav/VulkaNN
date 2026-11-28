@@ -396,13 +396,27 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
             pc.offsetC = 0u;
 
             std::shared_ptr<VulkanBuffer> bias_buf = bias_in ? bias_in->gpu_buf() : out->gpu_buf();
+            const bool can_coop2 = dev->capabilities.coopmat2_workgroup_scope &&
+                                   dev->capabilities.coopmat2_flexible_dimensions &&
+                                   (M % 128u == 0u) && (N % 128u == 0u) && (K1 % 32u == 0u) &&
+                                   strideA_k == 1u && strideB_n == 1u && bias_in == nullptr &&
+                                   epilogue == 0u;
             const bool can_coop = dev->capabilities.fp16_coopmat_16x16 &&
                                   dev->capabilities.subgroup_size >= 16u &&
                                   (256u % dev->capabilities.subgroup_size == 0u) &&
                                   dev->capabilities.max_shared_memory_bytes >= 32256u &&
                                   strideA_k == 1u && strideB_n == 1u;
 
-            if (can_coop && epilogue == 0u)
+            if (can_coop2)
+            {
+                const uint32_t gx = N / 128u;
+                const uint32_t gy = M / 128u;
+                VulkanPipelineManager::instance().dispatch(
+                    device_id, "matmul_coopmat2_fp16",
+                    {a_in->gpu_buf(), b_in->gpu_buf(), out->gpu_buf(), bias_buf}, &pc, sizeof(pc),
+                    gx, gy, static_cast<uint32_t>(batch_count));
+            }
+            else if (can_coop && epilogue == 0u)
             {
                 const uint32_t gx = (N + 63u) / 64u;
                 const uint32_t gy = (M + 127u) / 128u;
