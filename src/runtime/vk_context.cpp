@@ -1,5 +1,6 @@
 #include "vk_context.hpp"
 #include "vk_graph.hpp"
+#include "vk_memory.hpp"
 #include "vk_pipeline.hpp"
 #include <cstring>
 #include <sstream>
@@ -134,6 +135,11 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
         {
             has_subgroup_size_ctrl_ext = true;
         }
+        else if (std::strcmp(e.extensionName, "VK_KHR_push_descriptor") == 0)
+        {
+            has_push_descriptor = true;
+            enabled_extensions.push_back("VK_KHR_push_descriptor");
+        }
     }
 
     // Check if the device genuinely supports float32 buffer atomic add
@@ -227,6 +233,16 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     if (res != VK_SUCCESS)
     {
         throw std::runtime_error("Failed to create Vulkan logical device " + std::to_string(id));
+    }
+
+    if (has_push_descriptor)
+    {
+        cmd_push_descriptor_set = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(
+            vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR"));
+        if (cmd_push_descriptor_set == nullptr)
+        {
+            has_push_descriptor = false;
+        }
     }
 
     // Query cooperative matrix properties
@@ -382,13 +398,11 @@ void VulkanDeviceContext::add_compute_barrier(VkCommandBuffer cmd)
     mem_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     mem_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     mem_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-                                VK_ACCESS_HOST_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT |
-                                VK_ACCESS_TRANSFER_WRITE_BIT;
+                                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
 
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT |
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0, 1, &mem_barrier, 0, nullptr, 0, nullptr);
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                         1, &mem_barrier, 0, nullptr, 0, nullptr);
 }
 
 void VulkanDeviceContext::record_copy(VkBuffer src, VkBuffer dst, VkDeviceSize size_bytes,
@@ -514,6 +528,32 @@ void VulkanDeviceContext::open_batch_locked()
     open_slot = static_cast<int32_t>(next_slot);
     next_slot = (next_slot + 1) % kSlotCount;
     ops_in_batch = 0;
+}
+
+void VulkanDeviceContext::finish_dispatch_locked(
+    const std::vector<std::shared_ptr<VulkanBuffer>> &buffers)
+{
+    Slot &slot = slots[static_cast<size_t>(open_slot)];
+    if (!buffers.empty())
+    {
+        slot.pending_buffers.insert(slot.pending_buffers.end(), buffers.begin(), buffers.end());
+    }
+
+    ++ops_in_batch;
+    dispatches_recorded.fetch_add(1, std::memory_order_relaxed);
+
+    VkDeviceSize slot_bytes = 0;
+    for (const auto &b : slot.pending_buffers)
+    {
+        if (b)
+            slot_bytes += b->size;
+    }
+
+    if (ops_in_batch >= effective_max_ops_per_batch() ||
+        slot_bytes >= max_in_flight_temp_bytes() / 2ULL)
+    {
+        flush_locked();
+    }
 }
 
 void VulkanDeviceContext::flush_locked()

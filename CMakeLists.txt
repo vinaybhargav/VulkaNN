@@ -89,6 +89,8 @@ set(SLANG_KERNELS
     gemm:gemm_t64_k16_r4_relu
     gemm:gemm_t64_k16_r4_gelu
     gemm:gemm_t64_k16_r4_silu
+    gemm_vec4:gemm_vec4_t128x64_k16
+    gemm_vec4:gemm_vec4_t128x128_k16
     adam:adam_step
     elementwise_unary_vec4:elementwise_unary_vec4
     elementwise_unary_scalar:elementwise_unary_scalar
