@@ -2,8 +2,10 @@
 VulkaNN: A High-Performance Pure Vulkan Deep Learning Library
 """
 
+from __future__ import annotations
+
 import numpy as np
-from typing import Tuple, List, Union, Optional
+from typing import Tuple, List, Union, Optional, Sequence
 
 from .tensor import (
     Tensor,
