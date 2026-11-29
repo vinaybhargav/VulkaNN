@@ -1,9 +1,9 @@
 """
-Fast Fourier Transforms (vultorch.fft)
+Fast Fourier Transforms (vulkann.fft)
 """
 
 from typing import Optional, Union, Tuple
-import vultorch
+import vulkann
 from .tensor import Tensor
 
 
@@ -15,7 +15,7 @@ def fft(
     arr = input.cpu().numpy()
     res = np.fft.fft(arr, n=n, axis=dim, norm=norm)
     # Pack complex as real/imag along trailing dim or float array
-    return vultorch.tensor(res.real, device=input.device, dtype="float32")
+    return vulkann.tensor(res.real, device=input.device, dtype="float32")
 
 
 def ifft(
@@ -25,7 +25,7 @@ def ifft(
 
     arr = input.cpu().numpy()
     res = np.fft.ifft(arr, n=n, axis=dim, norm=norm)
-    return vultorch.tensor(res.real, device=input.device, dtype="float32")
+    return vulkann.tensor(res.real, device=input.device, dtype="float32")
 
 
 def rfft(
@@ -35,7 +35,7 @@ def rfft(
 
     arr = input.cpu().numpy()
     res = np.fft.rfft(arr, n=n, axis=dim, norm=norm)
-    return vultorch.tensor(res.real, device=input.device, dtype="float32")
+    return vulkann.tensor(res.real, device=input.device, dtype="float32")
 
 
 def irfft(
@@ -45,4 +45,4 @@ def irfft(
 
     arr = input.cpu().numpy()
     res = np.fft.irfft(arr, n=n, axis=dim, norm=norm)
-    return vultorch.tensor(res.real, device=input.device, dtype="float32")
+    return vulkann.tensor(res.real, device=input.device, dtype="float32")

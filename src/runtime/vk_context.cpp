@@ -5,7 +5,7 @@
 #include <cstring>
 #include <sstream>
 
-namespace vultorch
+namespace vulkann
 {
 
 VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
@@ -813,9 +813,9 @@ VulkanManager::VulkanManager()
 {
     VkApplicationInfo app_info{};
     app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app_info.pApplicationName = "VulTorch Engine";
+    app_info.pApplicationName = "VulkaNN Engine";
     app_info.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-    app_info.pEngineName = "VulTorch";
+    app_info.pEngineName = "VulkaNN";
     app_info.engineVersion = VK_MAKE_VERSION(1, 0, 0);
     app_info.apiVersion = VK_API_VERSION_1_3;
 
@@ -991,4 +991,4 @@ void VulkanManager::synchronize_all()
     }
 }
 
-} // namespace vultorch
+} // namespace vulkann

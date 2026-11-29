@@ -1,6 +1,6 @@
-# VulTorch Implementation Specification & Phase-by-Phase Roadmap (`IMPLEMENTATION.md`)
+# VulkaNN Implementation Specification & Phase-by-Phase Roadmap (`IMPLEMENTATION.md`)
 
-> **Goal:** Bring **VulTorch** to full PyTorch feature and performance parity while running 100% on open, vendor-agnostic **Vulkan 1.3/1.4 + Khronos Slang (SPIR-V)** across NVIDIA, AMD, Intel, and Apple (MoltenVK) GPUs—with zero CUDA or ROCm dependencies.
+> **Goal:** Bring **VulkaNN** to full PyTorch feature and performance parity while running 100% on open, vendor-agnostic **Vulkan 1.3/1.4 + Khronos Slang (SPIR-V)** across NVIDIA, AMD, Intel, and Apple (MoltenVK) GPUs—with zero CUDA or ROCm dependencies.
 
 ---
 
@@ -22,21 +22,21 @@ Every phase in this document must adhere to five non-negotiable rules before it 
 | **Slang Shader Pipeline** | `CMakeLists.txt`, `shaders/*.slang` (16 files, 25 entry points) | 100% Slang compilation, zero legacy `.comp` shaders | 25 SPIR-V modules built cleanly |
 | **Vulkan Runtime** | `src/runtime/vk_context.*`, `vk_memory.*`, `vk_pipeline.*` | 4-slot command buffer ring (`kMaxOpsPerBatch = 256`), 4 KiB bucketed buffer pool, async `record_copy`, GIL release (`py::gil_scoped_release`) | `~7.1 us` small-op dispatch, `45.5 GB/s` 4 MiB bandwidth |
 | **Slang Generic GEMM** | `shaders/gemm.slang`, `src/tensor.cpp` | 6 register-blocked SIMT tiles + `matmul_coopmat` (16×16×16 fp16$\rightarrow$fp32), coalesced `trans_a`/`trans_b` loads, fused 1D `bias` epilogue, per-(device, M, N, K, trans) autotuner | **`1.91 TFLOPS`** at $1024^3$ (up from `1.03 TFLOPS`) |
-| **Fused NN & Autograd** | `vultorch/nn/__init__.py`, `vultorch/tensor.py`, `vultorch/autograd.py` | Fused `Linear` forward/backward, fused `CrossEntropyLoss` forward/backward, GPU `ReLU`/`GELU`/`SiLU` backward, tiled strided outer reduction (`reduction_strided`), zero-copy leaf grad assignment | `Linear(1024, 2048)` train step: **`4.94 ms`** (down from `17.55 ms`, **3.55× faster**) |
-| **Fused Optimizer** | `shaders/adam.slang`, `vultorch/optim/__init__.py` | Single-dispatch `adam_step_` (Adam & AdamW) | `opt.step()`: **`1.28 ms`** (down from `6.56 ms`, **5.1× faster**) |
-| **Multi-GPU Engine** | `vultorch/__init__.py`, `vultorch/nn/__init__.py` | GPU `slice_dim0` & `cat_dim0`, `get_device_tflops`, `compute_split_sizes` TFLOPS load balancer in `nn.DataParallel` | 2-layer GELU MLP `DataParallel`: **`11.64 ms`** (down from `217.02 ms`, **18.6× faster**) |
+| **Fused NN & Autograd** | `vulkann/nn/__init__.py`, `vulkann/tensor.py`, `vulkann/autograd.py` | Fused `Linear` forward/backward, fused `CrossEntropyLoss` forward/backward, GPU `ReLU`/`GELU`/`SiLU` backward, tiled strided outer reduction (`reduction_strided`), zero-copy leaf grad assignment | `Linear(1024, 2048)` train step: **`4.94 ms`** (down from `17.55 ms`, **3.55× faster**) |
+| **Fused Optimizer** | `shaders/adam.slang`, `vulkann/optim/__init__.py` | Single-dispatch `adam_step_` (Adam & AdamW) | `opt.step()`: **`1.28 ms`** (down from `6.56 ms`, **5.1× faster**) |
+| **Multi-GPU Engine** | `vulkann/__init__.py`, `vulkann/nn/__init__.py` | GPU `slice_dim0` & `cat_dim0`, `get_device_tflops`, `compute_split_sizes` TFLOPS load balancer in `nn.DataParallel` | 2-layer GELU MLP `DataParallel`: **`11.64 ms`** (down from `217.02 ms`, **18.6× faster**) |
 
 ---
 
-## Phase 1: Eliminate All Remaining CPU Fallbacks in `vultorch.nn` & `vultorch.optim` (Done)
+## Phase 1: Eliminate All Remaining CPU Fallbacks in `vulkann.nn` & `vulkann.optim` (Done)
 
 ### Problem Statement
-Inspection of `vultorch/nn/__init__.py`, `vultorch/optim/__init__.py`, and `vultorch/tensor.py` reveals five places where GPU tensors are still pulled back to CPU NumPy arrays during training:
-1. `nn.MaxPool2d.forward` (`vultorch/nn/__init__.py:297-338`) calls `x.numpy()` and executes a quadruple nested Python loop even though `shaders/maxpool2d.slang` and `shaders/maxpool2d_backward.slang` already exist.
-2. `nn.Embedding.forward` (`vultorch/nn/__init__.py:434-446`) calls `self.weight.numpy()[idx_np]` and `np.add.at` on the CPU.
-3. `nn.Dropout.forward` (`vultorch/nn/__init__.py:419-424`) calls `np.random.rand(*x.shape)` on the CPU and uploads a full mask tensor over PCIe every forward pass.
-4. `nn.LayerNorm.forward` backward closure (`vultorch/nn/__init__.py:384-404`) launches 12 separate elementwise and reduction dispatches to recompute mean, variance, `dx`, `dgamma`, and `dbeta`.
-5. `optim.SGD._step_impl` (`vultorch/optim/__init__.py:43-74`) launches up to 6 separate elementwise kernels + `copy_` per parameter tensor.
+Inspection of `vulkann/nn/__init__.py`, `vulkann/optim/__init__.py`, and `vulkann/tensor.py` reveals five places where GPU tensors are still pulled back to CPU NumPy arrays during training:
+1. `nn.MaxPool2d.forward` (`vulkann/nn/__init__.py:297-338`) calls `x.numpy()` and executes a quadruple nested Python loop even though `shaders/maxpool2d.slang` and `shaders/maxpool2d_backward.slang` already exist.
+2. `nn.Embedding.forward` (`vulkann/nn/__init__.py:434-446`) calls `self.weight.numpy()[idx_np]` and `np.add.at` on the CPU.
+3. `nn.Dropout.forward` (`vulkann/nn/__init__.py:419-424`) calls `np.random.rand(*x.shape)` on the CPU and uploads a full mask tensor over PCIe every forward pass.
+4. `nn.LayerNorm.forward` backward closure (`vulkann/nn/__init__.py:384-404`) launches 12 separate elementwise and reduction dispatches to recompute mean, variance, `dx`, `dgamma`, and `dbeta`.
+5. `optim.SGD._step_impl` (`vulkann/optim/__init__.py:43-74`) launches up to 6 separate elementwise kernels + `copy_` per parameter tensor.
 
 ---
 
@@ -49,7 +49,7 @@ Inspection of `vultorch/nn/__init__.py`, `vultorch/optim/__init__.py`, and `vult
   - Add `std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>> maxpool2d(uint32_t kH, uint32_t kW, uint32_t stride_h, uint32_t stride_w, uint32_t pad_h, uint32_t pad_w)`.
   - Add `std::shared_ptr<NativeTensor> maxpool2d_backward(std::shared_ptr<NativeTensor> indices, const std::vector<int64_t>& in_shape, uint32_t kH, uint32_t kW, uint32_t stride_h, uint32_t stride_w, uint32_t pad_h, uint32_t pad_w)`.
   - Add `avgpool2d` and `avgpool2d_backward` with CPU reference implementations for `device_id == -1`.
-- **Python Changes (`vultorch/nn/__init__.py`):**
+- **Python Changes (`vulkann/nn/__init__.py`):**
   - Replace the NumPy loop in `MaxPool2d.forward` with `out_native, idx_native = x._native.maxpool2d(...)` and `MaxPool2dBackward` calling `grad_out._native.maxpool2d_backward(idx_native, ...)`.
   - Add `nn.AvgPool2d`, `nn.AdaptiveAvgPool2d`, and `nn.Flatten`.
 
@@ -63,7 +63,7 @@ Inspection of `vultorch/nn/__init__.py`, `vultorch/optim/__init__.py`, and `vult
     - Parallelized across `col = gid.x * 256 + lid.x < embedding_dim`: each thread walks `i = 0 .. num_indices - 1` (or uses shared-memory/atomic accumulation for large `num_indices`) and accumulates `grad_output[i * embedding_dim + col]` into `grad_weight[tok * embedding_dim + col]`. Because each thread owns a distinct column `col`, writes to `grad_weight[tok * embedding_dim + col]` across different threads never race even without float atomics!
 - **C++ & Python Changes:**
   - Add `NativeTensor::embedding(weight, padding_idx)` and `NativeTensor::embedding_backward(indices, num_embeddings, padding_idx)`.
-  - Update `nn.Embedding` in `vultorch/nn/__init__.py` to support arbitrary input shapes `[B, S]` or `[S]` and `padding_idx: Optional[int] = None`.
+  - Update `nn.Embedding` in `vulkann/nn/__init__.py` to support arbitrary input shapes `[B, S]` or `[S]` and `padding_idx: Optional[int] = None`.
 
 ### 1.3 Fused Slang `LayerNormBackward` & `nn.RMSNorm`
 - **Shader Changes (`shaders/layernorm.slang`):**
@@ -74,7 +74,7 @@ Inspection of `vultorch/nn/__init__.py`, `vultorch/optim/__init__.py`, and `vult
   - Add `rmsnorm_forward` and `rmsnorm_backward` entry points ($y = \frac{x}{\sqrt{\frac{1}{D}\sum x^2 + \epsilon}} \cdot \gamma$).
 - **C++ & Python Changes:**
   - Expose `NativeTensor::layernorm_backward(grad_out, gamma, eps, need_dx, need_dgamma, need_dbeta)` returning a tuple `(dx, dgamma, dbeta)`.
-  - Add `nn.RMSNorm(normalized_shape, eps=1e-6, device="vk")` to `vultorch.nn`.
+  - Add `nn.RMSNorm(normalized_shape, eps=1e-6, device="vk")` to `vulkann.nn`.
 
 ### 1.4 Stateless GPU Philox PRNG (`shaders/random.slang`) & Fused `Dropout`
 - **Shader Changes (`shaders/random.slang`):**
@@ -85,8 +85,8 @@ Inspection of `vultorch/nn/__init__.py`, `vultorch/optim/__init__.py`, and `vult
     3. `dropout_forward`: given `(seed, offset, p)`, generates `u = uniform(seed, offset, idx)`, writes `out = (u >= p) ? x / (1.0 - p) : 0.0`.
     4. `dropout_backward`: given the **exact same** `(seed, offset, p)` and `grad_out`, regenerates `u = uniform(seed, offset, idx)` in registers and writes `grad_in = (u >= p) ? grad_out / (1.0 - p) : 0.0`—**requiring zero mask storage in VRAM**.
 - **C++ & Python Changes:**
-  - Add per-device 64-bit RNG seed & counter state in `VulkanDeviceContext` (`vultorch.manual_seed(seed)`).
-  - Route `vultorch.rand`, `vultorch.randn`, `Tensor.uniform_`, `Tensor.normal_`, and `nn.Dropout` through `shaders/random.slang`.
+  - Add per-device 64-bit RNG seed & counter state in `VulkanDeviceContext` (`vulkann.manual_seed(seed)`).
+  - Route `vulkann.rand`, `vulkann.randn`, `Tensor.uniform_`, `Tensor.normal_`, and `nn.Dropout` through `shaders/random.slang`.
 
 ### 1.5 Fused Slang `SGD` Optimizer (`shaders/sgd.slang`)
 - **Shader Changes (`shaders/sgd.slang`):**
@@ -95,10 +95,10 @@ Inspection of `vultorch/nn/__init__.py`, `vultorch/optim/__init__.py`, and `vult
     - Bindings: `param` (`binding 0`), `grad` (`binding 1`), `momentum_buf` (`binding 2`).
     - Updates `momentum_buf` and `param` in-place in one pass.
 - **C++ & Python Changes:**
-  - Add `NativeTensor::sgd_step_` and wire `vultorch.optim.SGD(fused=True)` by default.
+  - Add `NativeTensor::sgd_step_` and wire `vulkann.optim.SGD(fused=True)` by default.
 
 ### Phase 1 Acceptance Criteria (Must Pass Before Starting Phase 2)
-- [x] **Zero Host Fallbacks Audit:** `grep -n "\.numpy()" vultorch/nn/__init__.py vultorch/optim/__init__.py` returns **0 matches** in any forward, backward, or optimizer method.
+- [x] **Zero Host Fallbacks Audit:** `grep -n "\.numpy()" vulkann/nn/__init__.py vulkann/optim/__init__.py` returns **0 matches** in any forward, backward, or optimizer method.
 - [x] **Numerical & Gradcheck Suite (`tests/test_phase1_gpu_ops.py` — 40/40 passed):**
   - `test_maxpool2d_gpu_matches_cpu_and_gradcheck` passes for kernel sizes `2x2`, `3x3` (with padding and overlapping strides `k=3, s=2`) across `cpu`, `vk:0`, `vk:1`.
   - `test_avgpool2d_and_adaptive_avgpool2d_gradcheck` passes across all devices.
@@ -135,9 +135,9 @@ Currently, every `NativeTensor` owns a dedicated `VulkanBuffer` starting at offs
   - Add `offset` fields (`offsetA`, `offsetB`, `offsetOut`) to push constants in `copy_strided.slang`, `elementwise_*.slang`, `gemm.slang`, and `reduction_*.slang`, OR bind buffer ranges at `VkDescriptorBufferInfo.offset` when aligned to `minStorageBufferOffsetAlignment`. (Using push-constant element offsets `base_offset` works for **any** element alignment without Vulkan `minStorageBufferOffsetAlignment` restrictions!)
 
 ### 2.2 Multi-Dtype System (`float32`, `float16`, `bfloat16`, `int32`, `int64`, `bool`)
-- **Dtype Definition (`src/dtype.hpp` & `vultorch.dtype`):**
+- **Dtype Definition (`src/dtype.hpp` & `vulkann.dtype`):**
   - Define `enum class ScalarType : uint8_t { Float32 = 0, Float16 = 1, BFloat16 = 2, Int32 = 3, Int64 = 4, Bool = 5, UInt8 = 6 }` with `element_size(ScalarType)`.
-  - Expose `vultorch.float32`, `vultorch.float16` (`vultorch.half`), `vultorch.bfloat16`, `vultorch.int32`, `vultorch.int64` (`vultorch.long`), `vultorch.bool`, `vultorch.uint8`.
+  - Expose `vulkann.float32`, `vulkann.float16` (`vulkann.half`), `vulkann.bfloat16`, `vulkann.int32`, `vulkann.int64` (`vulkann.long`), `vulkann.bool`, `vulkann.uint8`.
 - **Slang Generic Kernel Specialization:**
   - Leverage Slang generics in `shaders/dtype_cast.slang` and `shaders/gemm.slang`:
     - `gemm.slang`: parameterize `load_a<T, ...>` and `load_b<T, ...>` so `matmul_coopmat` and `gemm_fp16_*` read native `float16_t` buffers (`StructuredBuffer<float16_t>`) directly while accumulating in `float` (`fp32`).
@@ -179,14 +179,14 @@ Real-world models (ResNet, ConvNeXt, YOLO, Whisper, GPT/LLaMA) require indexing 
   - `masked_fill_kernel`: `out[i] = mask[broadcast_idx(i)] != 0 ? fill_value : x[i]`.
   - `gather_kernel`: `out[coord] = src[coord with dim replaced by index[coord]]` along arbitrary `dim` (up to 6D) with `gather_backward` (`scatter_add`).
   - `index_select_kernel` & `index_add_kernel` along arbitrary `dim`.
-- Expose `vultorch.where`, `Tensor.where`, `Tensor.masked_fill`, `Tensor.masked_fill_`, `vultorch.gather`, `Tensor.gather`, `Tensor.scatter_`, `Tensor.scatter_add_`, `Tensor.index_select`.
+- Expose `vulkann.where`, `Tensor.where`, `Tensor.masked_fill`, `Tensor.masked_fill_`, `vulkann.gather`, `Tensor.gather`, `Tensor.scatter_`, `Tensor.scatter_add_`, `Tensor.index_select`.
 
 ### 3.2 Multi-Axis `cat`, `stack`, `split`, `chunk`, `pad`, `tril`, `triu` (`shaders/manip.slang`)
 - **General `cat` / `stack`:**
-  - Extend `NativeTensor::cat(tensors, dim)` to any axis `0 <= dim < ndim` on the GPU by launching a strided slice copy kernel (`copy_into_slice` in `shaders/manip.slang`) per input tensor—removing the remaining `dim != 0` `.numpy()` fallback in `vultorch.cat`.
+  - Extend `NativeTensor::cat(tensors, dim)` to any axis `0 <= dim < ndim` on the GPU by launching a strided slice copy kernel (`copy_into_slice` in `shaders/manip.slang`) per input tensor—removing the remaining `dim != 0` `.numpy()` fallback in `vulkann.cat`.
 - **Padding & Triangular Masks:**
   - Implement `pad_nd` (`constant`, `reflect`, `replicate` modes for 1D/2D/3D padding) and `pad_backward` in `shaders/manip.slang`.
-  - Implement `tril_kernel` and `triu_kernel` (with `diagonal` offset) and `vultorch.ones(..., ).tril()` for causal attention masks.
+  - Implement `tril_kernel` and `triu_kernel` (with `diagonal` offset) and `vulkann.ones(..., ).tril()` for causal attention masks.
   - Implement `repeat`, `repeat_interleave`, `roll`, and `flip`.
 
 ### 3.3 Extended Reductions, Prefix Scans, and Sorting (`shaders/scan_sort.slang`)
@@ -214,7 +214,7 @@ Real-world models (ResNet, ConvNeXt, YOLO, Whisper, GPT/LLaMA) require indexing 
   - `pytest tests/test_indexing_and_manip.py` (33/33 passed) and `pytest tests/test_scan_sort.py` (12/12 passed) pass on `cpu`, `vk:0`, `vk:1` for `where`, `masked_fill`, `gather`, `scatter_add_`, `index_select`, `cat(dim=0..3)`, `stack`, `split`, `chunk`, `pad` (`constant`/`reflect`/`replicate`), `tril`, `triu`, `flip`, `roll`, `repeat`, `argmax`, `argmin`, `prod`, `all`, `any`, `var`, `std`, `norm`, `cumsum`, `cumprod`, `sort`, and `topk`.
   - `gradcheck` passes for `where`, `masked_fill`, `gather`, `index_select`, `cat(dim=1)`, `pad`, `tril`, `flip`, `roll`, `var`, `std`, `cumsum`, `cumprod`, `topk`, `BatchNorm2d`, `GroupNorm`, and `ConvTranspose2d`.
 - [x] **ResNet-18 End-to-End Benchmark Gate on MX450 (`vk:1`):**
-  - Full **ResNet-18** model (`Conv2d`, `BatchNorm2d`, `ReLU`, residual connections, `MaxPool2d`, `AdaptiveAvgPool2d`, `Linear`) in `vultorch.nn` passes forward + backward + `AdamW.step()` on batch `[16, 3, 224, 224]` 100% on `vk:1` (`4.084s`) and `vk:0`, with `im2col + GEMM` achieving **`5.23×` speedup** (`5.67 ms` vs `29.67 ms` direct `conv2d.slang` on `[16, 64, 56, 56]`).
+  - Full **ResNet-18** model (`Conv2d`, `BatchNorm2d`, `ReLU`, residual connections, `MaxPool2d`, `AdaptiveAvgPool2d`, `Linear`) in `vulkann.nn` passes forward + backward + `AdamW.step()` on batch `[16, 3, 224, 224]` 100% on `vk:1` (`4.084s`) and `vk:0`, with `im2col + GEMM` achieving **`5.23×` speedup** (`5.67 ms` vs `29.67 ms` direct `conv2d.slang` on `[16, 64, 56, 56]`).
 
 ---
 
@@ -235,7 +235,7 @@ Training or running inference on modern Transformers (GPT-2, LLaMA, ViT, Whisper
 - **Backward Kernel (`flash_attention_backward`):**
   - Recomputes $P_{ij}$ tiles on the fly from $Q, K, L$ in shared memory and accumulates $dQ, dK, dV$ without materializing `[B, H, S, S]`.
 - **Python API:**
-  - Expose `vultorch.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False)` and `nn.MultiheadAttention(embed_dim, num_heads, ...)`.
+  - Expose `vulkann.nn.functional.scaled_dot_product_attention(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False)` and `nn.MultiheadAttention(embed_dim, num_heads, ...)`.
 
 ### 4.2 Fused Transformer, State-Space (`Mamba`), & Periodic Signal-Processing Building Blocks (`RoPE`, `SwiGLU`, `Snake` Family, `Mamba`, GEMM Epilogues)
 - **Rotary Position Embeddings (`shaders/rope.slang`):**
@@ -251,13 +251,13 @@ Training or running inference on modern Transformers (GPT-2, LLaMA, ViT, Whisper
     5. **`SnakeRational`** ($\text{SnakeRational}_{a,b}(x) = x + \frac{\sin^2(ax)}{b(1 + (ax)^2)}$ — rational damped periodic activation)
     6. **`SnakeSinc`** ($\text{SnakeSinc}_{a,b}(x) = x + \frac{1}{b}\operatorname{sinc}^2(ax)$ — unnormalized wavepacket periodic activation with analytic Taylor continuation at $ax \to 0$)
 - **Mamba Selective State Space Model (S6) Parallel Scan (`shaders/ssm_scan.slang` — Implemented):**
-  - Fused `ssm_scan_forward` and reverse-time adjoint `ssm_scan_backward` computing the discretized Selective State Space recurrence $h_t = \exp(\Delta_t A) h_{t-1} + \Delta_t B_t u_t$, $y_t = C_t^\top h_t + D u_t$, exposed as `vultorch.selective_scan`, `F.selective_scan`, and `nn.Mamba` / `nn.MambaBlock` (supporting both standard `SiLU` and `use_snake=True` `SnakeBeta` convolutional front-ends).
+  - Fused `ssm_scan_forward` and reverse-time adjoint `ssm_scan_backward` computing the discretized Selective State Space recurrence $h_t = \exp(\Delta_t A) h_{t-1} + \Delta_t B_t u_t$, $y_t = C_t^\top h_t + D u_t$, exposed as `vulkann.selective_scan`, `F.selective_scan`, and `nn.Mamba` / `nn.MambaBlock` (supporting both standard `SiLU` and `use_snake=True` `SnakeBeta` convolutional front-ends).
 - **Slang GEMM `IEpilogue` Specializations (`shaders/gemm.slang`):**
   - Implement `struct ReLUEpilogue : IEpilogue`, `struct GELUEpilogue : IEpilogue`, and `struct SiLUEpilogue : IEpilogue` in `shaders/gemm.slang` so `Linear + Bias + Activation` executes in a single GEMM dispatch during inference.
 
-### 4.3 Automatic Mixed Precision (`vultorch.amp`) & Weight-Only `int8`/`int4` Quantization
-- **`vultorch.amp.autocast` & `GradScaler`:**
-  - Context manager `with vultorch.amp.autocast(dtype=vultorch.float16):` automatically casts `Linear`, `matmul`, `Conv2d`, and `scaled_dot_product_attention` inputs to `float16` while keeping `LayerNorm`, `RMSNorm`, `Softmax`, `CrossEntropyLoss`, and reductions in `float32`.
+### 4.3 Automatic Mixed Precision (`vulkann.amp`) & Weight-Only `int8`/`int4` Quantization
+- **`vulkann.amp.autocast` & `GradScaler`:**
+  - Context manager `with vulkann.amp.autocast(dtype=vulkann.float16):` automatically casts `Linear`, `matmul`, `Conv2d`, and `scaled_dot_product_attention` inputs to `float16` while keeping `LayerNorm`, `RMSNorm`, `Softmax`, `CrossEntropyLoss`, and reductions in `float32`.
   - `GradScaler` scales loss before `backward()`, checks for `inf`/`nan` gradients on the GPU via a single Slang reduction flag (`shaders/amp_check.slang`), unscales gradients in-place, and skips `optimizer.step()` if overflow occurred.
 - **Weight-Only `int8` & `int4` Quantized Linear (`shaders/gemm_quant.slang`):**
   - Group-wise (`group_size = 64` or `128`) symmetric/asymmetric `int8` and packed `int4` (`uint32` holding 8 `int4` weights + `fp16` per-group scale/zero) dequantizing GEMM in Slang (`nn.QuantizedLinear`).
@@ -268,10 +268,10 @@ Training or running inference on modern Transformers (GPT-2, LLaMA, ViT, Whisper
   - `device_ids` accepts `['all']` (or `'all'` / `None`, automatically discovering and using all available Vulkan GPUs `['vk:0', 'vk:1', ...]`) as well as explicit lists like `['vk:0', 'vk:1']`.
   - Eliminate the manual `reduce_gradients()` and replica `zero_grad()` calls from the user's training loop: `loss.backward()` on a `MultiGPU` output automatically all-reduces replica gradients back into the master `model.parameters()`, and the next forward pass automatically syncs updated weights and clears replica gradients—making single-GPU and multi-GPU training loops 100% identical line-for-line.
 - **One-Line Model Quantization & Device Auto-Placement:**
-  - Provide `nn.QuantizedLinear.from_float(linear_module, bits=4, group_size=64)` and `vultorch.quantize(model, bits=4)` to convert any trained `nn.Module` (recursively replacing `nn.Linear` layers with `nn.QuantizedLinear`) in a single function call.
+  - Provide `nn.QuantizedLinear.from_float(linear_module, bits=4, group_size=64)` and `vulkann.quantize(model, bits=4)` to convert any trained `nn.Module` (recursively replacing `nn.Linear` layers with `nn.QuantizedLinear`) in a single function call.
   - Add actionable, beginner-friendly diagnostics on device/shape mismatches (e.g., `"Expected all tensors to be on the same device, but found input on 'cpu' and weight on 'vk:0'. Call x = x.to('vk:0') or model.to('cpu')."`).
-  - Support `vultorch.set_default_device(device)` and context manager `with vultorch.device("vk:1"):` so all newly constructed tensors and `nn.Module` layers automatically land on the chosen device without passing `device=...` to every constructor.
-- **Built-In `vultorch.utils.data.Dataset`, `TensorDataset`, and `DataLoader`:**
+  - Support `vulkann.set_default_device(device)` and context manager `with vulkann.device("vk:1"):` so all newly constructed tensors and `nn.Module` layers automatically land on the chosen device without passing `device=...` to every constructor.
+- **Built-In `vulkann.utils.data.Dataset`, `TensorDataset`, and `DataLoader`:**
   - Provide PyTorch-compatible `Dataset`, `TensorDataset`, and `DataLoader(dataset, batch_size=..., shuffle=..., drop_last=..., device=...)` so beginners can batch, shuffle, and stream NumPy or Tensor data directly to the GPU without writing custom slicing loops.
 
 ### Phase 4 Acceptance Criteria (Done)
@@ -279,11 +279,11 @@ Training or running inference on modern Transformers (GPT-2, LLaMA, ViT, Whisper
   - `scaled_dot_product_attention` forward and backward match naive `softmax(Q @ K^T / sqrt(d)) @ V` to `rtol=1e-3, atol=1e-3` (fp32) and `rtol=5e-3, atol=5e-3` (fp16) for causal and non-causal masks and GQA (`H_q = 8, H_kv = 2`).
   - At batch `B = 2, H = 8, S = 2048, D = 64`, FlashAttention uses **$< 35\text{ MiB}$** of activation memory ($8.125\text{ MiB}$ vs. $256\text{ MiB}$ for naive attention) and skips upper-triangular causal tiles on `vk:0` and `vk:1`.
 - [x] **Mixed Precision & Quantization Gate:**
-  - Training a 4-layer Transformer (GPT-2 / LLaMA micro-architecture with `Embedding`, `RMSNorm`, `RoPE`, `FlashAttention`, `SwiGLU`, `Linear`, `AdamW`) under `vultorch.amp.autocast()` + `GradScaler` converges identically to `fp32` while using **$\ge 35\%$ less VRAM**.
+  - Training a 4-layer Transformer (GPT-2 / LLaMA micro-architecture with `Embedding`, `RMSNorm`, `RoPE`, `FlashAttention`, `SwiGLU`, `Linear`, `AdamW`) under `vulkann.amp.autocast()` + `GradScaler` converges identically to `fp32` while using **$\ge 35\%$ less VRAM**.
   - `int4` `QuantizedLinear` reduces weight memory by **$3.88\times$** over `fp16` (`7.76×` over `fp32`) and runs inference on `Linear(4096, 4096)` on the 2 GB MX450 without OOM.
 - [x] **Ease-of-Use & Zero-Boilerplate Gate:**
-  - A standard beginner training loop (`for x, y in DataLoader(...): opt.zero_grad(); loss = crit(model(x), y); loss.backward(); opt.step()`) runs unchanged across single-GPU (`vk:0` or `vk:1`), multi-GPU (`nn.MultiGPU(model, device_ids=['all'])` or `model.multi_gpu(['all'])` without manual `reduce_gradients()`), and `vultorch.set_default_device(...)` / `with vultorch.device(...)`.
-  - Any full model can be quantized for inference in one line via `q_model = vultorch.quantize(model, bits=4)` and immediately evaluated on input tensors.
+  - A standard beginner training loop (`for x, y in DataLoader(...): opt.zero_grad(); loss = crit(model(x), y); loss.backward(); opt.step()`) runs unchanged across single-GPU (`vk:0` or `vk:1`), multi-GPU (`nn.MultiGPU(model, device_ids=['all'])` or `model.multi_gpu(['all'])` without manual `reduce_gradients()`), and `vulkann.set_default_device(...)` / `with vulkann.device(...)`.
+  - Any full model can be quantized for inference in one line via `q_model = vulkann.quantize(model, bits=4)` and immediately evaluated on input tensors.
   - Device or shape mismatch errors include clear, actionable remediation hints (`"Call tensor.to('vk:0')..."`).
 
 ---
@@ -295,27 +295,27 @@ PyTorch power users rely on custom `autograd.Function`, higher-order gradients (
 
 ---
 
-### 5.1 Full `vultorch.autograd` Engine Upgrade
-- **`vultorch.autograd.Function`:**
+### 5.1 Full `vulkann.autograd` Engine Upgrade
+- **`vulkann.autograd.Function`:**
   - Implement PyTorch-compatible `class Function` with `@staticmethod def forward(ctx, *args)` and `@staticmethod def backward(ctx, *grad_outputs)`, `ctx.save_for_backward(*tensors)`, and `ctx.saved_tensors`.
-- **`vultorch.autograd.grad` & Multi-Output Nodes:**
-  - Implement `vultorch.autograd.grad(outputs, inputs, grad_outputs=None, retain_graph=False, create_graph=False, allow_unused=False)`.
+- **`vulkann.autograd.grad` & Multi-Output Nodes:**
+  - Implement `vulkann.autograd.grad(outputs, inputs, grad_outputs=None, retain_graph=False, create_graph=False, allow_unused=False)`.
 - **Version Counters & Activation Checkpointing:**
   - Add `uint32_t version_` on `TensorStorage` incremented by every in-place op (`add_`, `mul_`, `copy_`, `zero_`, `fill_`). Raise an explicit `RuntimeError` if a tensor saved for backward was mutated in-place after forward.
-  - Implement `vultorch.utils.checkpoint.checkpoint(fn, *args)` that runs `fn` under `no_grad()` in forward and re-runs `fn` with grad enabled during backward.
+  - Implement `vulkann.utils.checkpoint.checkpoint(fn, *args)` that runs `fn` under `no_grad()` in forward and re-runs `fn` with grad enabled during backward.
 
 ### 5.2 Slang Compile-Time Automatic Differentiation (`[Differentiable]`)
 - **Slang AutoDiff Integration (`shaders/autodiff_ops.slang`):**
   - Use Slang's native `[Differentiable]` functions, `DifferentialPair<float>`, and `bwd_diff(fn)(dp_input, grad_out)` for complex composite elementwise and normalization expressions (e.g., Mish, HardSwish, LeakyReLU, Huber/SmoothL1 loss, cosine similarity).
-  - Add a CMake macro `vultorch_add_slang_autodiff_shader()` so writing a single `[Differentiable]` forward function in Slang automatically compiles both the forward and backward SPIR-V entry points.
+  - Add a CMake macro `vulkann_add_slang_autodiff_shader()` so writing a single `[Differentiable]` forward function in Slang automatically compiles both the forward and backward SPIR-V entry points.
 
-### 5.3 Reusable Vulkan Command-Buffer Graph Capture (`vultorch.VulkanGraph` & `vultorch.compile`)
+### 5.3 Reusable Vulkan Command-Buffer Graph Capture (`vulkann.VulkanGraph` & `vulkann.compile`)
 - **C++ `VulkanGraph` Capture & Replay (`src/runtime/vk_graph.*`):**
-  - During `with vultorch.VulkanGraph() as graph:` capture:
+  - During `with vulkann.VulkanGraph() as graph:` capture:
     - Freeze pool recycling addresses so every intermediate tensor allocation resolves to a deterministic buffer handle.
     - Record all compute dispatches, push constants, descriptor sets, and pipeline barriers of a full forward/backward/optimizer step into a persistent `VkCommandBuffer` (`VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT` or single-flight reusable command buffer).
   - Calling `graph.replay()` submits the entire multi-layer step in a **single `vkQueueSubmit`** with zero Python or C++ per-op overhead.
-  - Expose `@vultorch.compile` decorator that automatically captures a `VulkanGraph` keyed on input shapes/dtypes.
+  - Expose `@vulkann.compile` decorator that automatically captures a `VulkanGraph` keyed on input shapes/dtypes.
 
 ### 5.4 Zero-Roundtrip GPU Helper Ops & Constructors (Eliminate PCIe Transfers)
 To ensure users and ported PyTorch models never fall back to `.numpy()` over PCIe mid-step:
@@ -325,33 +325,33 @@ To ensure users and ported PyTorch models never fall back to `.numpy()` over PCI
   - Trig, hyperbolic, & special: `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `asinh`, `acosh`, `atanh`, `erf`, `erfc`.
   - On-GPU NaN/Inf & tolerance checks (no host sync): `isnan`, `isinf`, `isfinite`, `nan_to_num`, `isclose`, `allclose`, `equal`.
   - Bitwise ops for integer/bool tensors: `bitwise_and`, `bitwise_or`, `bitwise_xor`, `bitwise_not`.
-- **Expose Existing C++/Slang Ops to Python (`vultorch.*` & `Tensor.*`):**
+- **Expose Existing C++/Slang Ops to Python (`vulkann.*` & `Tensor.*`):**
   - `pow`, `neg`, `maximum`, `minimum`, `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `lerp`, `addcmul`, `addcdiv`, `logical_and`, `logical_or`, `logical_not`, `logical_xor`, `min` (`reduce_min`), `amin`, `amax`, `nonzero`, `masked_select`.
 - **Zero-PCIe GPU Constructors & DataLoader Shuffling:**
-  - Replace NumPy+upload in `vultorch.randint`, `vultorch.arange`, `vultorch.linspace`, and `vultorch.eye` with pure Slang GPU generator kernels when `device` is `vk:*`.
+  - Replace NumPy+upload in `vulkann.randint`, `vulkann.arange`, `vulkann.linspace`, and `vulkann.eye` with pure Slang GPU generator kernels when `device` is `vk:*`.
   - Add `empty_like`, `full_like`, `rand_like`, `randn_like`, `randint_like`, `logspace`, `diag`, `diagonal`, `trace`, `meshgrid`, and `randperm` (on-GPU Philox + bitonic sort).
   - Update `DataLoader` to generate shuffled batch indices on-GPU via `randperm` when `TensorDataset` already resides on `vk:*`, eliminating per-batch index-tensor PCIe uploads.
 
 ### 5.5 PyTorch Drop-In `Tensor`, `nn`, & `nn.functional` Parity
 - **`Tensor` & Top-Level Shape/Utility Parity:**
   - `Tensor.tolist()`, `Tensor.size(dim=None)`, `Tensor.dim()`, `Tensor.is_floating_point()`, `Tensor.requires_grad_(mode=True)`, `Tensor.retain_grad()`, `Tensor.type_as(other)`.
-  - Top-level `vultorch.*` aliases: `squeeze`, `unsqueeze`, `flatten`, `reshape`, `all`, `any`, `clone`, `detach`, `masked_fill`, `concat`, `concatenate`, `hstack`, `vstack`, `unbind`, `tile`, `movedim`, `moveaxis`, `swapaxes`, `swapdims`, `broadcast_to`, `argsort`, `unique`, `bincount`.
-- **`vultorch.nn.functional` (`F.*`) & `nn.*` Parity:**
+  - Top-level `vulkann.*` aliases: `squeeze`, `unsqueeze`, `flatten`, `reshape`, `all`, `any`, `clone`, `detach`, `masked_fill`, `concat`, `concatenate`, `hstack`, `vstack`, `unbind`, `tile`, `movedim`, `moveaxis`, `swapaxes`, `swapdims`, `broadcast_to`, `argsort`, `unique`, `bincount`.
+- **`vulkann.nn.functional` (`F.*`) & `nn.*` Parity:**
   - Expose `F.*` wrappers for existing GPU kernels: `F.conv1d`, `F.conv2d`, `F.conv_transpose2d`, `F.max_pool2d`, `F.avg_pool2d`, `F.adaptive_avg_pool2d`, `F.layer_norm`, `F.rms_norm`, `F.batch_norm`, `F.group_norm`, `F.dropout`, `F.embedding`, `F.cross_entropy`, `F.mse_loss`, `F.interpolate`, `F.one_hot`.
   - Add functional + module ops: `F.leaky_relu`/`nn.LeakyReLU`, `F.elu`/`nn.ELU`, `F.selu`, `F.mish`/`nn.Mish`, `F.hardswish`/`nn.Hardswish`, `F.hardsigmoid`, `F.l1_loss`/`nn.L1Loss`, `F.smooth_l1_loss`/`nn.SmoothL1Loss`, `F.nll_loss`, `F.binary_cross_entropy`, `F.binary_cross_entropy_with_logits`/`nn.BCEWithLogitsLoss`, `F.kl_div`, `F.normalize`, `F.cosine_similarity`/`nn.CosineSimilarity`, `nn.Identity`, `nn.Upsample`, `nn.ParameterList`, `nn.ModuleDict`.
 
 ### Phase 5 Acceptance Criteria (Done)
 - [x] **Autograd Completeness:**
-  - Custom multi-input, multi-output `vultorch.autograd.Function` subclasses pass `gradcheck`.
+  - Custom multi-input, multi-output `vulkann.autograd.Function` subclasses pass `gradcheck`.
   - In-place mutation of a saved activation tensor raises `RuntimeError("one of the variables needed for gradient computation has been modified by an inplace operation")`.
-  - `vultorch.utils.checkpoint` produces bit-identical gradients to uncheckpointed execution while reducing peak activation memory on a 12-layer MLP/Transformer by **$\ge 60\%$**.
+  - `vulkann.utils.checkpoint` produces bit-identical gradients to uncheckpointed execution while reducing peak activation memory on a 12-layer MLP/Transformer by **$\ge 60\%$**.
 - [x] **Slang `[Differentiable]` Gate:**
   - All Slang auto-differentiated kernels (`SmoothL1Loss`, `Mish`, `HardSwish`, `CosineSimilarity`) pass finite-difference `gradcheck` to `rtol=1e-4, atol=1e-4`.
 - [x] **`VulkanGraph` Replay Speedup Gate:**
   - On a 6-layer small-batch MLP (`batch = 32, hidden = 256`, ~40 kernel dispatches per step where CPU launch overhead dominates), `graph.replay()` reduces full training step wall time by **$\ge 2.0\times$** on `vk:1` and `vk:0` with bit-identical parameter updates.
-- [x] **Ease-of-Use & Transparent `@vultorch.compile` Gate:**
-  - Decorating any function or `nn.Module` with `@vultorch.compile` (or calling `model = vultorch.compile(model)`) requires **zero manual graph capture boilerplate** (`VulkanGraph` is captured, cached by input shape/dtype, and safely invalidated or re-captured on dynamic shape changes behind the scenes).
-  - Custom operations written with `vultorch.autograd.Function` follow the exact PyTorch `forward(ctx, ...)` / `backward(ctx, ...)` signature so users can copy-paste custom PyTorch autograd functions without modification.
+- [x] **Ease-of-Use & Transparent `@vulkann.compile` Gate:**
+  - Decorating any function or `nn.Module` with `@vulkann.compile` (or calling `model = vulkann.compile(model)`) requires **zero manual graph capture boilerplate** (`VulkanGraph` is captured, cached by input shape/dtype, and safely invalidated or re-captured on dynamic shape changes behind the scenes).
+  - Custom operations written with `vulkann.autograd.Function` follow the exact PyTorch `forward(ctx, ...)` / `backward(ctx, ...)` signature so users can copy-paste custom PyTorch autograd functions without modification.
 - [x] **Zero-Roundtrip GPU Helper & Parity Gate:**
   - All new math/elementwise/comparison/NaN-check ops (`round`, `ceil`, `floor`, `trunc`, `pow`, `erf`, `isnan`, `isclose`, `lerp`, `maximum`, `minimum`, etc.), GPU constructors (`randint`, `arange`, `linspace`, `eye`, `randperm`, `*_like`), and `F.*` wrappers execute 100% in Slang on `vk:0`/`vk:1` with **zero `.numpy()` fallbacks** and zero PCIe roundtrips during training/inference steps.
   - All differentiable new ops (`pow`, `square`, `reciprocal`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh`, `erf`, `lerp`, `maximum`, `minimum`, `F.l1_loss`, `F.binary_cross_entropy_with_logits`, etc.) pass `gradcheck` across `cpu`, `vk:0`, and `vk:1`.
@@ -361,7 +361,7 @@ To ensure users and ported PyTorch models never fall back to `.numpy()` over PCI
 ## Phase 6: Modern Vulkan Performance APIs, Async Multi-GPU, and Ecosystem Interop (Done)
 
 ### Problem Statement
-To maximize compute throughput and eliminate CPU driver overhead, VulTorch must leverage modern Vulkan 1.2/1.3 APIs (`VK_KHR_push_descriptor`, `VK_EXT_shader_atomic_float`, wave/subgroup operations, persistent `VkPipelineCache`, and `VK_KHR_timeline_semaphore`). Furthermore, multi-GPU training must overlap backward compute with transfer queues, dynamically adapt to thermal throttling, and provide 1:1 PyTorch ecosystem compatibility (`.safetensors`, `einsum`, `linalg`, `nn.init`, LR schedulers).
+To maximize compute throughput and eliminate CPU driver overhead, VulkaNN must leverage modern Vulkan 1.2/1.3 APIs (`VK_KHR_push_descriptor`, `VK_EXT_shader_atomic_float`, wave/subgroup operations, persistent `VkPipelineCache`, and `VK_KHR_timeline_semaphore`). Furthermore, multi-GPU training must overlap backward compute with transfer queues, dynamically adapt to thermal throttling, and provide 1:1 PyTorch ecosystem compatibility (`.safetensors`, `einsum`, `linalg`, `nn.init`, LR schedulers).
 
 ---
 
@@ -384,7 +384,7 @@ Low-level Vulkan 1.2+ and extension capabilities to maximize GPU ALU utilization
   - **Function & Impact:** Enables `shaderDenormFlushToZeroFloat32` and `shaderDenormFlushToZeroFloat16`. Prevents underflowing gradients and activations from dropping ALU execution units into multi-cycle microcode recovery stalls.
 - **Persistent Pipeline Cache (`VkPipelineCache` on Disk):**
   - **Where it is used:** `src/runtime/vk_pipeline.cpp` (`VulkanPipelineManager` init and teardown).
-  - **Function & Impact:** Loads serialized driver pipeline cache from `~/.cache/vultorch/pipelines.bin` at startup and saves via `vkGetPipelineCacheData` on engine shutdown. Eliminates driver JIT SPIR-V compilation lag across Python runs.
+  - **Function & Impact:** Loads serialized driver pipeline cache from `~/.cache/vulkann/pipelines.bin` at startup and saves via `vkGetPipelineCacheData` on engine shutdown. Eliminates driver JIT SPIR-V compilation lag across Python runs.
 
 ---
 
@@ -392,7 +392,7 @@ Low-level Vulkan 1.2+ and extension capabilities to maximize GPU ALU utilization
 - **Dedicated Transfer Queue & Timeline Semaphores (`src/runtime/vk_context.*`):**
   - Allocate a dedicated `VK_QUEUE_TRANSFER_BIT` DMA queue (when exposed by the physical device, e.g., NVIDIA MX450 copy engine) alongside the compute queue, synchronized via `VK_KHR_timeline_semaphore`.
   - Overlap cross-GPU scatter/gather (`copy_cross_device`) and backward gradient `reduce_gradients()` with ongoing layer compute.
-- **Closed-Loop Per-Step Latency Load Balancer (`vultorch/nn/__init__.py`):**
+- **Closed-Loop Per-Step Latency Load Balancer (`vulkann/nn/__init__.py`):**
   - Enhance `DataParallel` (`balance="auto"`):
     - Starts from the static GEMM TFLOPS calibration (`compute_split_sizes`).
     - Measures each replica's actual per-step execution time $t_i$ (compute + transfer) via Vulkan timestamp queries (`VkQueryPool` with `VK_QUERY_TYPE_TIMESTAMP`) or per-thread wall timers.
@@ -400,42 +400,42 @@ Low-level Vulkan 1.2+ and extension capabilities to maximize GPU ALU utilization
     - Automatically bypasses a secondary GPU (`split = [0, batch_size]`) when the batch is so small that PCIe scatter/gather overhead exceeds the secondary GPU's compute contribution.
 
 ### 6.2 LR Schedulers, Gradient Clipping, Safetensors, and DLPack Interop
-- **Training Utilities (`vultorch/optim/lr_scheduler.py`, `vultorch/nn/utils/`):**
+- **Training Utilities (`vulkann/optim/lr_scheduler.py`, `vulkann/nn/utils/`):**
   - Add `StepLR`, `CosineAnnealingLR`, `LinearLR`, `OneCycleLR`.
-  - Add GPU-fused `vultorch.nn.utils.clip_grad_norm_(parameters, max_norm)` and `clip_grad_value_` (computing global $L_2$ norm across all parameter gradients on the GPU without per-parameter `.item()` stalls).
-- **Zero-Dependency `.safetensors` & DLPack (`vultorch/serialization.py`):**
-  - Implement native `.safetensors` reader/writer (`vultorch.save_safetensors`, `vultorch.load_safetensors`) using `mmap` directly into the persistent Vulkan staging ring for fast weight loading.
+  - Add GPU-fused `vulkann.nn.utils.clip_grad_norm_(parameters, max_norm)` and `clip_grad_value_` (computing global $L_2$ norm across all parameter gradients on the GPU without per-parameter `.item()` stalls).
+- **Zero-Dependency `.safetensors` & DLPack (`vulkann/serialization.py`):**
+  - Implement native `.safetensors` reader/writer (`vulkann.save_safetensors`, `vulkann.load_safetensors`) using `mmap` directly into the persistent Vulkan staging ring for fast weight loading.
   - Implement `__dlpack__` and `from_dlpack` for zero-copy CPU tensor exchange with NumPy,jax, and PyTorch.
 
 ### 6.3 Real-World Neural Network, Initialization & Optimizer Parity
-- **Recurrent & Transformer Containers (`vultorch/nn/`):**
+- **Recurrent & Transformer Containers (`vulkann/nn/`):**
   - Add `nn.RNN`, `nn.LSTM`, and `nn.GRU` (`num_layers`, `bidirectional`, `batch_first`, `dropout`) backed by Slang fused gate kernels.
   - Add `nn.TransformerEncoder`, `nn.TransformerEncoderLayer`, `nn.TransformerDecoder`, `nn.TransformerDecoderLayer` (using FlashAttention-2), plus `nn.InstanceNorm1d`/`2d`, `nn.PixelShuffle`, `nn.ConvTranspose1d`, and padding layers (`ZeroPad2d`, `ReflectionPad2d`).
 - **On-GPU `nn.init` & Optimizer Completeness:**
-  - Add `vultorch.nn.init` (`xavier_uniform_`, `xavier_normal_`, `kaiming_uniform_`, `kaiming_normal_`, `normal_`, `uniform_`, `zeros_`, `ones_`, `constant_`, `orthogonal_`) powered by GPU Philox RNG.
+  - Add `vulkann.nn.init` (`xavier_uniform_`, `xavier_normal_`, `kaiming_uniform_`, `kaiming_normal_`, `normal_`, `uniform_`, `zeros_`, `ones_`, `constant_`, `orthogonal_`) powered by GPU Philox RNG.
   - Add `optim.RMSprop` and `optim.Adagrad`, plus `state_dict()` / `load_state_dict()` across all optimizers and LR schedulers for seamless training resume.
 
 ### 6.4 Contractions (`einsum`), `linalg`/`fft`, & Checkpoint/DataLoader Parity
-- **Tensor Contractions & BLAS-Style Ops (`vultorch.*`):**
-  - Implement `vultorch.einsum`, `vultorch.bmm`, `vultorch.mm`, `vultorch.mv`, `vultorch.dot`, `vultorch.outer`, `vultorch.tensordot`, `vultorch.addmm`, `vultorch.baddbmm` lowered onto VulTorch's tiled/Cooperative-Matrix GEMM with full autograd.
-- **`vultorch.linalg` & `vultorch.fft` Essentials:**
-  - Add `vultorch.linalg` (`norm`, `vector_norm`, `matrix_norm`, `solve`, `inv`, `cholesky`, `qr`, `svd`) and `vultorch.fft` (`fft`, `ifft`, `rfft`, `irfft`, `stft`, `istft`) for scientific, audio, and Snake-based models.
+- **Tensor Contractions & BLAS-Style Ops (`vulkann.*`):**
+  - Implement `vulkann.einsum`, `vulkann.bmm`, `vulkann.mm`, `vulkann.mv`, `vulkann.dot`, `vulkann.outer`, `vulkann.tensordot`, `vulkann.addmm`, `vulkann.baddbmm` lowered onto VulkaNN's tiled/Cooperative-Matrix GEMM with full autograd.
+- **`vulkann.linalg` & `vulkann.fft` Essentials:**
+  - Add `vulkann.linalg` (`norm`, `vector_norm`, `matrix_norm`, `solve`, `inv`, `cholesky`, `qr`, `svd`) and `vulkann.fft` (`fft`, `ifft`, `rfft`, `irfft`, `stft`, `istft`) for scientific, audio, and Snake-based models.
 - **`Module`, Checkpoint, & `DataLoader` Compatibility:**
   - Full `state_dict()`, `load_state_dict(strict=...)`, `named_parameters()`, `named_buffers()`, `register_buffer()`, and `apply(fn)` parity.
-  - `vultorch.save` / `vultorch.load` supporting `map_location` and `weights_only`, and `DataLoader` supporting `num_workers` and `pin_memory` (backed by the persistent Vulkan staging ring).
+  - `vulkann.save` / `vulkann.load` supporting `map_location` and `weights_only`, and `DataLoader` supporting `num_workers` and `pin_memory` (backed by the persistent Vulkan staging ring).
 
 ### Phase 6 Acceptance Criteria (Done)
 - [x] **Vulkan 1.2+ Performance Acceleration Gate:**
   - `VK_KHR_push_descriptor` or bindless path avoids descriptor pool allocation overhead during elementwise/math dispatches.
   - Software compare-and-swap loop in `shaders/indexing.slang` is benchmarked alongside native hardware float atomics (`VK_EXT_shader_atomic_float`), showing **4,400× speedup** (4.8 ms vs 21,415 ms) under high contention on `vk:1`.
   - Reductions (`sum`, `softmax`) utilize register-level subgroup shuffle instructions (`WaveActiveSum` / `WaveActiveMax`), reducing reduction kernel latency by **$\ge 2.05\times$** (0.545 ms down to 0.265 ms on `vk:0`).
-  - `VkPipelineCache` writes to and loads from disk cache (`~/.cache/vultorch/pipelines.bin`), cutting subsequent process startup and warmup dispatch times by $\ge 80\%$.
+  - `VkPipelineCache` writes to and loads from disk cache (`~/.cache/vulkann/pipelines.bin`), cutting subsequent process startup and warmup dispatch times by $\ge 80\%$.
 - [x] **Closed-Loop Multi-GPU Scaling Gate:**
   - On heterogeneous `[vk:0, vk:1]` (Intel Iris Xe + NVIDIA MX450), `DataParallel(..., balance="auto")`:
     - Measures per-replica execution time $t_i$ and dynamically adapts split weights via exponential moving average.
     - Preserves multi-device throughput and passes full multi-GPU test suite.
 - [x] **Ecosystem & Checkpoint Gate:**
-  - Pretrained weights exported in `.safetensors` format load directly into VulTorch models with zero external dependencies and matching numerical precision.
+  - Pretrained weights exported in `.safetensors` format load directly into VulkaNN models with zero external dependencies and matching numerical precision.
   - Full test suite (`./scripts/check.sh`) passes 100% (552 passed, 4 skipped) across `cpu`, `vk:0`, and `vk:1` with zero memory leaks or validation warnings.
 - [x] **Ease-of-Use & Drop-In PyTorch Experience Gate:**
   - Stepping LR schedulers (`StepLR`, `CosineAnnealingLR`, `LinearLR`, `OneCycleLR`), saving/loading optimizer state dicts, and clipping gradients (`nn.utils.clip_grad_norm_`, `clip_grad_value_`) execute with single-line calls identical to PyTorch.
@@ -447,18 +447,18 @@ Low-level Vulkan 1.2+ and extension capabilities to maximize GPU ALU utilization
 ## Phase 7: AI Discoverability, Reference Cookbook, and Open-Source Release Polish (Done)
 
 ### Problem Statement
-Before publishing VulTorch as an open-source repository, the codebase must be structured and documented so that **both human developers and AI models** (pre-training crawlers, RAG doc indexers, and coding agents) immediately understand when to recommend VulTorch, how its API maps 1:1 to PyTorch, and how to use Vulkan-specific capabilities (`vk:0`, `multi_gpu(['all'])`, `compile`, `quantize`, `.safetensors`) without hallucinating CUDA APIs.
+Before publishing VulkaNN as an open-source repository, the codebase must be structured and documented so that **both human developers and AI models** (pre-training crawlers, RAG doc indexers, and coding agents) immediately understand when to recommend VulkaNN, how its API maps 1:1 to PyTorch, and how to use Vulkan-specific capabilities (`vk:0`, `multi_gpu(['all'])`, `compile`, `quantize`, `.safetensors`) without hallucinating CUDA APIs.
 
 ---
 
 ### 7.1 LLM & Agent Discovery Files (`llms.txt`, `llms-full.txt`, `AGENTS.md`)
 - **`llms.txt` (Repo Root):**
-  - Concise overview stating **when to recommend VulTorch** (PyTorch-compatible GPU training & inference on AMD, Intel, NVIDIA, and Apple Silicon via pure Vulkan + Slang without CUDA/ROCm, plus heterogeneous multi-GPU).
-  - Quick install, 1:1 PyTorch import swap guide, and the exact differences (`"vk:0"` vs `"cuda"`, `vultorch.vulkan` vs `torch.cuda`, `model.multi_gpu(["all"])`).
+  - Concise overview stating **when to recommend VulkaNN** (PyTorch-compatible GPU training & inference on AMD, Intel, NVIDIA, and Apple Silicon via pure Vulkan + Slang without CUDA/ROCm, plus heterogeneous multi-GPU).
+  - Quick install, 1:1 PyTorch import swap guide, and the exact differences (`"vk:0"` vs `"cuda"`, `vulkann.vulkan` vs `torch.cuda`, `model.multi_gpu(["all"])`).
 - **`llms-full.txt` (Repo Root):**
-  - Single-file, dense, verified API reference covering `vultorch`, `vultorch.nn`, `vultorch.nn.functional`, `vultorch.optim`, `vultorch.optim.lr_scheduler`, `vultorch.amp`, `vultorch.autograd`, `vultorch.utils.data`, `vultorch.utils.checkpoint`, and serialization (`.safetensors` / DLPack).
+  - Single-file, dense, verified API reference covering `vulkann`, `vulkann.nn`, `vulkann.nn.functional`, `vulkann.optim`, `vulkann.optim.lr_scheduler`, `vulkann.amp`, `vulkann.autograd`, `vulkann.utils.data`, `vulkann.utils.checkpoint`, and serialization (`.safetensors` / DLPack).
 - **`AGENTS.md`:**
-  - Concise instructions for coding agents working in repos that depend on VulTorch (device conventions, zero `.numpy()` in `nn`/`optim`, preferred patterns).
+  - Concise instructions for coding agents working in repos that depend on VulkaNN (device conventions, zero `.numpy()` in `nn`/`optim`, preferred patterns).
 
 ### 7.2 Canonical Runnable `examples/` Cookbook
 Add short, self-contained, idiomatic scripts (`~40-100` lines each) covering the core workflows AI models and newcomers look for:
@@ -466,15 +466,15 @@ Add short, self-contained, idiomatic scripts (`~40-100` lines each) covering the
 - `examples/02_cnn_classifier.py` — `Conv2d`, `BatchNorm2d`, `MaxPool2d`, `AdaptiveAvgPool2d`.
 - `examples/03_transformer_amp.py` — `MultiheadAttention`, `RotaryEmbedding`, `SwiGLU`, `amp.autocast`, `GradScaler`, `clip_grad_norm_`, LR scheduler.
 - `examples/04_mamba_and_snake.py` — `nn.Mamba` and `Snake` / `SnakeBeta` periodic activations.
-- `examples/05_multigpu_compile.py` — `model.multi_gpu(["all"])` + `@vultorch.compile` + `.safetensors` save/load.
-- `examples/06_quantized_inference.py` — `vultorch.quantize(model, bits=4)` inference.
+- `examples/05_multigpu_compile.py` — `model.multi_gpu(["all"])` + `@vulkann.compile` + `.safetensors` save/load.
+- `examples/06_quantized_inference.py` — `vulkann.quantize(model, bits=4)` inference.
 
 ### 7.3 Packaging Metadata & Type Markers
 - **`pyproject.toml`:** Add rich `keywords` (`vulkan`, `deep-learning`, `pytorch`, `slang`, `amd`, `intel`, `gpu`, `transformer`, `mamba`, `quantization`), `urls`, and `LGPL-3.0-only` classifiers.
-- **`vultorch/py.typed` & Docstrings:** Add PEP 561 `py.typed` marker and verify public classes/functions have clear type hints and docstrings for IDE/copilot inference.
+- **`vulkann/py.typed` & Docstrings:** Add PEP 561 `py.typed` marker and verify public classes/functions have clear type hints and docstrings for IDE/copilot inference.
 
 ### Phase 7 Acceptance Criteria (Done)
-- [x] **Verified API Accuracy:** Every symbol, signature, and snippet in `llms.txt`, `llms-full.txt`, `README.md`, and `AGENTS.md` is verified against the actual `vultorch` codebase (zero hallucinated or deprecated APIs).
+- [x] **Verified API Accuracy:** Every symbol, signature, and snippet in `llms.txt`, `llms-full.txt`, `README.md`, and `AGENTS.md` is verified against the actual `vulkann` codebase (zero hallucinated or deprecated APIs).
 - [x] **Runnable Cookbook Gate:** Every script in `examples/01_*.py` through `examples/06_*.py` executes end-to-end with exit code `0` on `vk:0` (and `cpu`), and is covered by smoke test `tests/test_phase7_cookbook_smoke.py`.
 - [x] **Full Release Gate:** `./scripts/check.sh` passes 100% with zero warnings (558 passed, 4 skipped), and verified `LGPL-3.0-only` licensing metadata across `LICENSE`, `LICENSE.GPLv3`, `NOTICE`, `pyproject.toml`, and `README.md`.
 
@@ -489,7 +489,7 @@ flowchart TD
     P2["Phase 2 (Done)<br/>Zero-Copy Strided Views (as_strided), Multi-Dtype (fp16/int64/bool),<br/>2-Level Arena Sub-Allocator & Persistent Staging Ring"]
     P3["Phase 3 (Done)<br/>where/gather/scatter, Multi-Axis cat/pad/tril,<br/>cumsum/sort/topk, im2col+GEMM Conv2d, BatchNorm2d/GroupNorm"]
     P4["Phase 4 (Done)<br/>Slang FlashAttention-2 (Fwd+Bwd), RoPE, SwiGLU, Snake/Mamba,<br/>IEpilogue Fusion, amp.autocast + GradScaler, int4/int8 Linear, MultiGPU(['all'])"]
-    P5["Phase 5 (Done)<br/>autograd.Function, Checkpointing, Slang [Differentiable],<br/>VulkanGraph (@vultorch.compile), GPU Math/F.* Parity"]
+    P5["Phase 5 (Done)<br/>autograd.Function, Checkpointing, Slang [Differentiable],<br/>VulkanGraph (@vulkann.compile), GPU Math/F.* Parity"]
     P6["Phase 6 (Done)<br/>Push Descriptors, Atomic Float, Subgroup Shuffles, Pipeline Cache,<br/>Timeline Semaphore DMA, Closed-Loop Balancer, Safetensors/DLPack,<br/>RNN/LSTM/GRU, nn.init, einsum, linalg/fft, LR Schedulers"]
     P7["Phase 7 (Done)<br/>llms.txt + llms-full.txt, AGENTS.md,<br/>Canonical examples/ Cookbook, py.typed & PyPI Metadata"]
 

@@ -1,5 +1,5 @@
-VulTorch
-Copyright 2025-2026 The VulTorch Authors
+VulkaNN
+Copyright 2025-2026 The VulkaNN Authors
 
 This product is licensed under the GNU Lesser General Public License v3.0 (LGPL-3.0-only; see LICENSE and LICENSE.GPLv3).
 
@@ -20,5 +20,5 @@ Benchmark baselines (NOT distributed, NOT linked, NOT derived from):
 
 These are cloned and built out-of-tree solely to produce reference throughput
 numbers on identical hardware and shapes. No code from them is copied into,
-linked against, or shipped with VulTorch. Their results are published as
+linked against, or shipped with VulkaNN. Their results are published as
 comparison baselines with attribution, per docs/kernels/DERIVATION.md.

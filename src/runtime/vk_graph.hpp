@@ -8,7 +8,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-namespace vultorch
+namespace vulkann
 {
 
 class VulkanGraph
@@ -63,4 +63,4 @@ class VulkanGraph
     std::vector<std::shared_ptr<VulkanBuffer>> pinned_buffers;
 };
 
-} // namespace vultorch
+} // namespace vulkann

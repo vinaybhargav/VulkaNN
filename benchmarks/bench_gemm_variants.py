@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Per-variant SGEMM throughput.
 
-    VULTORCH_MATMUL_KERNEL=gemm_t64_k16_r4 python benchmarks/bench_gemm_variants.py --device vk:1
+    VULKANN_MATMUL_KERNEL=gemm_t64_k16_r4 python benchmarks/bench_gemm_variants.py --device vk:1
 
 Shapes are N (cube) or MxKxN. The GPU is warmed for 1 s first so power
 management, not the kernel, does not decide the result.
@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-import vultorch as torch
+import vulkann as torch
 
 
 def parse_shape(text):
@@ -27,7 +27,7 @@ def main():
     p.add_argument("--shapes", default="512,1024,2048,512x1024x2048")
     args = p.parse_args()
     dev = int(args.device.split(":")[1])
-    kernel = os.environ.get("VULTORCH_MATMUL_KERNEL", "auto")
+    kernel = os.environ.get("VULKANN_MATMUL_KERNEL", "auto")
 
     warm = torch.randn(1024, 1024, device=args.device)
     start = time.perf_counter()

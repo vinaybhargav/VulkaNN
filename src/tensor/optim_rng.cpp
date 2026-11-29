@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 void NativeTensor::adam_step_(const std::shared_ptr<NativeTensor> &grad,
@@ -337,4 +337,4 @@ void NativeTensor::random_philox_(uint32_t mode, float p1, float p2, uint64_t se
     }
 }
 
-} // namespace vultorch
+} // namespace vulkann

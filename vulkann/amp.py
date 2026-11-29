@@ -1,5 +1,5 @@
 """
-VulTorch Automatic Mixed Precision (vultorch.amp)
+VulkaNN Automatic Mixed Precision (vulkann.amp)
 - `autocast`: Thread-local context manager and decorator for mixed-precision forward passes.
 - `GradScaler`: Dynamic loss scaling with GPU-side inf/nan gradient detection and unscaling.
 """
@@ -7,7 +7,7 @@ VulTorch Automatic Mixed Precision (vultorch.amp)
 import threading
 from typing import Optional, Union, Iterable
 from .tensor import Tensor, DType, parse_dtype, float16, float32
-from . import _vultorch_backend as _backend
+from . import _vulkann_backend as _backend
 
 _amp_state = threading.local()
 

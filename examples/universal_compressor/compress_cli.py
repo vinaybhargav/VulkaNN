@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-VulTorch Neural Text Compressor CLI
+VulkaNN Neural Text Compressor CLI
 Compress and decompress text files using a ~1M parameter deep neural network on Vulkan GPUs.
 """
 
@@ -24,11 +24,11 @@ except ImportError:
         decompress_file,
         train_codec_model,
     )
-import vultorch as torch
+import vulkann as torch
 
 
 def main():
-    parser = argparse.ArgumentParser(description="VulTorch ~1M Parameter Neural Text Compressor")
+    parser = argparse.ArgumentParser(description="VulkaNN ~1M Parameter Neural Text Compressor")
     subparsers = parser.add_subparsers(dest="cmd", required=True)
 
     # Compress
@@ -47,7 +47,7 @@ def main():
 
     # Benchmark
     p_bench = subparsers.add_parser(
-        "benchmark", help="Benchmark VulTorch vs LZMA -9 on a text file"
+        "benchmark", help="Benchmark VulkaNN vs LZMA -9 on a text file"
     )
     p_bench.add_argument("input", help="Path to text file")
     p_bench.add_argument("--device", default="vk:0", help="Vulkan device (default: vk:0)")
@@ -94,7 +94,7 @@ def main():
         lzma_sz = len(res.stdout)
         lzma_time = time.time() - t0
 
-        # VulTorch
+        # VulkaNN
         print(f"🏋️  Training 1M parameter model on {torch.vulkan.get_device_name(0)}...")
         model = train_codec_model(data, epochs=15, device=args.device)
         t0 = time.time()
@@ -110,16 +110,16 @@ def main():
             f"LZMA -9 Size:         {lzma_sz:,} bytes ({lzma_sz / orig_sz * 100:.2f}%, {(lzma_sz * 8) / orig_sz:.2f} bpc)"
         )
         print(
-            f"VulTorch 1M Size:     {vt_sz:,} bytes ({vt_sz / orig_sz * 100:.2f}%, {(vt_sz * 8) / orig_sz:.2f} bpc)"
+            f"VulkaNN 1M Size:     {vt_sz:,} bytes ({vt_sz / orig_sz * 100:.2f}%, {(vt_sz * 8) / orig_sz:.2f} bpc)"
         )
         print("-" * 70)
         diff = lzma_sz - vt_sz
         if diff > 0:
             print(
-                f"🎉 VulTorch BEAT LZMA -9 by {(diff / lzma_sz) * 100:.1f}% ({diff:,} fewer bytes)!"
+                f"🎉 VulkaNN BEAT LZMA -9 by {(diff / lzma_sz) * 100:.1f}% ({diff:,} fewer bytes)!"
             )
         else:
-            print(f"LZMA vs VulTorch: {diff} bytes")
+            print(f"LZMA vs VulkaNN: {diff} bytes")
         print("=" * 70)
 
 

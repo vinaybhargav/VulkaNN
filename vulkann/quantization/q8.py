@@ -1,7 +1,7 @@
 import numpy as np
 import struct
 from typing import Dict, Any, Tuple
-import vultorch as torch
+import vulkann as torch
 
 
 class QuantizedLinearQ8:
@@ -95,7 +95,7 @@ class QuantizedLinearQ8:
 
 class ModelQuantizerQ8:
     """
-    Quantizes a complete PyTorch/VulTorch model's Linear layers into Q8.
+    Quantizes a complete PyTorch/VulkaNN model's Linear layers into Q8.
     """
 
     @staticmethod

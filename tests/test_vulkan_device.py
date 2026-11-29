@@ -1,5 +1,5 @@
 import pytest
-import vultorch as torch
+import vulkann as torch
 
 
 def test_vulkan_device_discovery():

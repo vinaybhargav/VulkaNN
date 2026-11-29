@@ -3,10 +3,10 @@ Example 01: Quickstart MLP
 Drop-in PyTorch-compatible MLP training & evaluation on Vulkan.
 """
 
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
-from vultorch.utils.data import TensorDataset, DataLoader
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
+from vulkann.utils.data import TensorDataset, DataLoader
 
 
 def main():

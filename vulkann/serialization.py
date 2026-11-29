@@ -1,5 +1,5 @@
 """
-Safetensors and Checkpoint Serialization (vultorch.serialization)
+Safetensors and Checkpoint Serialization (vulkann.serialization)
 """
 
 import json
@@ -8,7 +8,7 @@ import os
 from typing import Dict, Any, Union, Optional
 import numpy as np
 
-import vultorch
+import vulkann
 from .tensor import Tensor, resolve_device
 
 # Supported dtypes in safetensors
@@ -75,7 +75,7 @@ def save_safetensors(
 
 
 def load_safetensors(
-    filepath: Union[str, os.PathLike], device: Optional[Union[str, vultorch.device]] = None
+    filepath: Union[str, os.PathLike], device: Optional[Union[str, vulkann.device]] = None
 ) -> Dict[str, Tensor]:
     """
     Loads tensors from a safetensors binary file.
@@ -118,7 +118,7 @@ def load_safetensors(
             np_arr = np.frombuffer(raw, dtype=np_dt).reshape(shape)
 
             vt_dtype = _SAFETENSORS_TO_DTYPE.get(st_dtype, "float32")
-            t = vultorch.tensor(np_arr, dtype=vt_dtype, device=target_device)
+            t = vulkann.tensor(np_arr, dtype=vt_dtype, device=target_device)
             result[k] = t
 
         return result

@@ -6,13 +6,13 @@ import hashlib
 import struct
 import numpy as np
 
-import vultorch as torch
-from vultorch.models.compressor_10m import NeuralCompressor10M
-from vultorch.quantization.q8 import QuantizedLinearQ8, ModelQuantizerQ8
-from vultorch.utils.range_coder import RangeCoder
+import vulkann as torch
+from vulkann.models.compressor_10m import NeuralCompressor10M
+from vulkann.quantization.q8 import QuantizedLinearQ8, ModelQuantizerQ8
+from vulkann.utils.range_coder import RangeCoder
 
 
-def train_and_compress_vultorch_10m(data: bytes, device: str = "vk:0"):
+def train_and_compress_vulkann_10m(data: bytes, device: str = "vk:0"):
     orig_len = len(data)
     K = 32  # Context length
     padded = bytes([0] * K) + data
@@ -193,7 +193,7 @@ def train_and_compress_vultorch_10m(data: bytes, device: str = "vk:0"):
 
 def run_grand_showdown():
     print("=" * 80)
-    print("🏆 GRAND SHOWDOWN: CMIX vs LZMA -9 vs VulTorch 10M Q8 Neural Compressor")
+    print("🏆 GRAND SHOWDOWN: CMIX vs LZMA -9 vs VulkaNN 10M Q8 Neural Compressor")
     print("=" * 80)
 
     # 1. Load real text slice from enwik8 benchmark
@@ -255,9 +255,9 @@ def run_grand_showdown():
         flush=True,
     )
 
-    # --- Benchmark 3: VulTorch 10M Q8 Neural Compressor ---
-    print("\n[3/3] Benchmarking VulTorch 10M Q8 on Vulkan GPU (AMD 7900 XTX)...")
-    vt_res = train_and_compress_vultorch_10m(test_data, device="vk:0")
+    # --- Benchmark 3: VulkaNN 10M Q8 Neural Compressor ---
+    print("\n[3/3] Benchmarking VulkaNN 10M Q8 on Vulkan GPU (AMD 7900 XTX)...")
+    vt_res = train_and_compress_vulkann_10m(test_data, device="vk:0")
     vt_sha = hashlib.sha256(vt_res["restored"]).hexdigest()
     vt_match = vt_sha == orig_sha
 
@@ -290,14 +290,14 @@ def run_grand_showdown():
     vt_total_t = vt_res["total_comp_time"]
     vt_speed = (orig_size / 1024) / max(0.0001, vt_total_t)
     print(
-        f"{'VulTorch 10M Q8':<22} | {vt_size:<10,d} | {vt_ratio:<9.2f}% | {vt_bpc:<10.2f} | {vt_total_t:<9.2f}s | {vt_speed:<9.2f} KB/s"
+        f"{'VulkaNN 10M Q8':<22} | {vt_size:<10,d} | {vt_ratio:<9.2f}% | {vt_bpc:<10.2f} | {vt_total_t:<9.2f}s | {vt_speed:<9.2f} KB/s"
     )
 
     print("=" * 80)
     print(f"🔍 BIT-EXACT LOSSLESS VERIFICATION:")
     print(f"   Original SHA-256: {orig_sha}")
     print(f"   CMIX SHA-256:     {cmix_sha} [{'PASS' if cmix_sha == orig_sha else 'FAIL'}]")
-    print(f"   VulTorch SHA-256: {vt_sha} [{'PASS' if vt_match else 'FAIL'}]")
+    print(f"   VulkaNN SHA-256: {vt_sha} [{'PASS' if vt_match else 'FAIL'}]")
     print(f"   Bit-Exact Match:  {vt_match} (All {orig_size:,} bytes 100% identical!)")
 
     # Comparisons
@@ -306,10 +306,10 @@ def run_grand_showdown():
     print("-" * 80)
     print(f"🚀 SUMMARY VS CMIX:")
     print(
-        f"   📦 Compressed Size: VulTorch is {size_win:.1f}% SMALLER than CMIX ({vt_size} bytes vs {cmix_size} bytes)!"
+        f"   📦 Compressed Size: VulkaNN is {size_win:.1f}% SMALLER than CMIX ({vt_size} bytes vs {cmix_size} bytes)!"
     )
     print(
-        f"   ⚡ Compression Speed: VulTorch is {speed_win:.2f}x FASTER than CMIX ({vt_total_t:.1f}s vs {t_cmix_comp:.1f}s)!"
+        f"   ⚡ Compression Speed: VulkaNN is {speed_win:.2f}x FASTER than CMIX ({vt_total_t:.1f}s vs {t_cmix_comp:.1f}s)!"
     )
     print("=" * 80)
 

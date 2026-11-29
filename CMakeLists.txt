@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.18)
-project(vultorch_backend LANGUAGES CXX)
+project(vulkann_backend LANGUAGES CXX)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build." FORCE)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,20 +12,20 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 # Warnings
 #
 # Our sources must compile clean. Third-party headers are included as SYSTEM so
-# their warnings never mask ours. Set -DVULTORCH_WERROR=ON (CI) to make any
+# their warnings never mask ours. Set -DVULKANN_WERROR=ON (CI) to make any
 # warning a build failure.
-option(VULTORCH_WERROR "Treat compiler warnings as errors" OFF)
-option(VULTORCH_DEV_COPY_ARTIFACTS
+option(VULKANN_WERROR "Treat compiler warnings as errors" OFF)
+option(VULKANN_DEV_COPY_ARTIFACTS
        "Copy the built extension and shaders into the source tree (in-place development)"
        ON)
 if(MSVC)
     add_compile_options(/W4 /permissive-)
-    if(VULTORCH_WERROR)
+    if(VULKANN_WERROR)
         add_compile_options(/WX)
     endif()
 else()
     add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wcast-qual)
-    if(VULTORCH_WERROR)
+    if(VULKANN_WERROR)
         add_compile_options(-Werror)
     endif()
 endif()
@@ -69,7 +73,7 @@ find_program(SLANGC NAMES slangc)
 if(NOT SLANGC)
     message(FATAL_ERROR
         "slangc not found. Install the Slang compiler (Arch AUR: shader-slang-bin,"
-        " or the LunarG Vulkan SDK) to build VulTorch from source.")
+        " or the LunarG Vulkan SDK) to build VulkaNN from source.")
 endif()
 
 set(SHADER_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
@@ -166,12 +170,12 @@ set(SLANG_KERNELS
     gemm_quant:amp_unscale_check
 )
 
-macro(vultorch_add_slang_autodiff_shader SLANG_FILE FWD_ENTRY BWD_ENTRY)
+macro(vulkann_add_slang_autodiff_shader SLANG_FILE FWD_ENTRY BWD_ENTRY)
     list(APPEND SLANG_KERNELS "${SLANG_FILE}:${FWD_ENTRY}" "${SLANG_FILE}:${BWD_ENTRY}")
 endmacro()
 
-vultorch_add_slang_autodiff_shader(autodiff_ops autodiff_unary_fwd autodiff_unary_bwd)
-vultorch_add_slang_autodiff_shader(autodiff_ops autodiff_binary_fwd autodiff_binary_bwd)
+vulkann_add_slang_autodiff_shader(autodiff_ops autodiff_unary_fwd autodiff_unary_bwd)
+vulkann_add_slang_autodiff_shader(autodiff_ops autodiff_binary_fwd autodiff_binary_bwd)
 
 set(SPV_OUTPUTS)
 foreach(kernel ${SLANG_KERNELS})
@@ -191,7 +195,7 @@ foreach(kernel ${SLANG_KERNELS})
     list(APPEND SPV_OUTPUTS "${spv}")
 endforeach()
 
-add_custom_target(vultorch_shaders ALL DEPENDS ${SPV_OUTPUTS})
+add_custom_target(vulkann_shaders ALL DEPENDS ${SPV_OUTPUTS})
 
 # ----------------------------------------------------------------------------
 # Extension module
@@ -217,39 +221,39 @@ set(SOURCES
     src/bindings.cpp
 )
 
-pybind11_add_module(_vultorch_backend ${SOURCES})
-target_link_libraries(_vultorch_backend PRIVATE ${VULKAN_LIB})
-add_dependencies(_vultorch_backend vultorch_shaders)
+pybind11_add_module(_vulkann_backend ${SOURCES})
+target_link_libraries(_vulkann_backend PRIVATE ${VULKAN_LIB})
+add_dependencies(_vulkann_backend vulkann_shaders)
 
 # ----------------------------------------------------------------------------
-# Install layout: the wheel contains vultorch/_vultorch_backend*.so,
-# vultorch/shaders/*.spv and the pure-Python package next to each other.
+# Install layout: the wheel contains vulkann/_vulkann_backend*.so,
+# vulkann/shaders/*.spv and the pure-Python package next to each other.
 # Everything is installed from here so the wheel has exactly one definition.
-install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/vultorch/"
-        DESTINATION vultorch
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/vulkann/"
+        DESTINATION vulkann
         FILES_MATCHING PATTERN "*.py")
-install(TARGETS _vultorch_backend
-        LIBRARY DESTINATION vultorch
-        RUNTIME DESTINATION vultorch)
-install(FILES ${SPV_OUTPUTS} DESTINATION vultorch/shaders)
+install(TARGETS _vulkann_backend
+        LIBRARY DESTINATION vulkann
+        RUNTIME DESTINATION vulkann)
+install(FILES ${SPV_OUTPUTS} DESTINATION vulkann/shaders)
 
 # ----------------------------------------------------------------------------
 # In-place development: running from a checkout needs the artifacts beside the
 # Python sources. Disabled for wheel builds so the source tree never leaks into
 # a distribution.
-if(VULTORCH_DEV_COPY_ARTIFACTS)
-    set(DEV_PACKAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vultorch")
+if(VULKANN_DEV_COPY_ARTIFACTS)
+    set(DEV_PACKAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vulkann")
     set(DEV_SHADER_DIR "${DEV_PACKAGE_DIR}/shaders")
 
     # A POST_BUILD command only fires when the target relinks, so a deleted copy
     # would never come back. An always-run target with copy_if_different keeps
     # the checkout importable and adds no work when nothing changed.
-    add_custom_target(vultorch_dev_artifacts ALL
+    add_custom_target(vulkann_dev_artifacts ALL
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${DEV_SHADER_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${SPV_OUTPUTS} "${DEV_SHADER_DIR}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                "$<TARGET_FILE:_vultorch_backend>" "${DEV_PACKAGE_DIR}/"
-        DEPENDS _vultorch_backend vultorch_shaders
+                "$<TARGET_FILE:_vulkann_backend>" "${DEV_PACKAGE_DIR}/"
+        DEPENDS _vulkann_backend vulkann_shaders
         COMMENT "Copying build artifacts into the source tree"
         VERBATIM)
 endif()

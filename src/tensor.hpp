@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace vultorch
+namespace vulkann
 {
 
 struct TensorStorage
@@ -381,4 +381,4 @@ class NativeTensor : public std::enable_shared_from_this<NativeTensor>
                                                       std::shared_ptr<NativeTensor> other);
 };
 
-} // namespace vultorch
+} // namespace vulkann

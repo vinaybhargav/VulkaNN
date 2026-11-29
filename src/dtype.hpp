@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace vultorch
+namespace vulkann
 {
 
 enum class ScalarType : uint32_t
@@ -66,31 +66,31 @@ inline const char *dtype_name(ScalarType dt)
 
 inline ScalarType parse_dtype(const std::string &name)
 {
-    if (name == "float32" || name == "float" || name == "f32" || name == "vultorch.float32")
+    if (name == "float32" || name == "float" || name == "f32" || name == "vulkann.float32")
     {
         return ScalarType::Float32;
     }
-    if (name == "float16" || name == "half" || name == "f16" || name == "vultorch.float16")
+    if (name == "float16" || name == "half" || name == "f16" || name == "vulkann.float16")
     {
         return ScalarType::Float16;
     }
-    if (name == "bfloat16" || name == "bf16" || name == "vultorch.bfloat16")
+    if (name == "bfloat16" || name == "bf16" || name == "vulkann.bfloat16")
     {
         return ScalarType::BFloat16;
     }
-    if (name == "int32" || name == "int" || name == "i32" || name == "vultorch.int32")
+    if (name == "int32" || name == "int" || name == "i32" || name == "vulkann.int32")
     {
         return ScalarType::Int32;
     }
-    if (name == "int64" || name == "long" || name == "i64" || name == "vultorch.int64")
+    if (name == "int64" || name == "long" || name == "i64" || name == "vulkann.int64")
     {
         return ScalarType::Int64;
     }
-    if (name == "bool" || name == "vultorch.bool")
+    if (name == "bool" || name == "vulkann.bool")
     {
         return ScalarType::Bool;
     }
-    if (name == "uint8" || name == "byte" || name == "u8" || name == "vultorch.uint8")
+    if (name == "uint8" || name == "byte" || name == "u8" || name == "vulkann.uint8")
     {
         return ScalarType::UInt8;
     }
@@ -369,4 +369,4 @@ inline void write_scalar_from_float(void *base, size_t elem_idx, ScalarType dt, 
     write_scalar_from_double(base, elem_idx, dt, static_cast<double>(value));
 }
 
-} // namespace vultorch
+} // namespace vulkann

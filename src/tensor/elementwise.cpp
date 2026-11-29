@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
@@ -711,4 +711,4 @@ NativeTensor::autodiff_binary_bwd(uint32_t op_type, std::shared_ptr<NativeTensor
             (other->dtype == ScalarType::Float32) ? db : db->cast(other->dtype)};
 }
 
-} // namespace vultorch
+} // namespace vulkann

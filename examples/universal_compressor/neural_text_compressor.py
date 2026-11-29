@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-VulTorch 1M Parameter Neural Text Compressor (Shared Codec Model)
+VulkaNN 1M Parameter Neural Text Compressor (Shared Codec Model)
 Demonstrates beating LZMA -9 with deep neural probability modeling + arithmetic coding.
 """
 
@@ -11,10 +11,10 @@ import struct
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
-from vultorch.utils.range_coder import RangeCoder
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
+from vulkann.utils.range_coder import RangeCoder
 
 
 class NeuralCompressor1M(nn.Module):
@@ -44,7 +44,7 @@ class NeuralCompressor1M(nn.Module):
 def train_codec_model(
     text_bytes: bytes, epochs=15, batch_size=256, lr=0.003, device="vk:0", devices=None
 ):
-    """Trains the 1M parameter model on text patterns using VulTorch on GPU (supports multi-GPU DataParallel)."""
+    """Trains the 1M parameter model on text patterns using VulkaNN on GPU (supports multi-GPU DataParallel)."""
     K = 8
     padded = bytes([0] * K) + text_bytes
     N = len(text_bytes)
@@ -244,7 +244,7 @@ def run_compression_showdown():
 
     orig_size = len(data)
     print("=" * 70)
-    print("🥊 VulTorch 1M Neural Compressor vs LZMA -9 Showdown")
+    print("🥊 VulkaNN 1M Neural Compressor vs LZMA -9 Showdown")
     print("=" * 70)
     print(f"📄 Corpus: benchmark_doc.txt ({orig_size:,} bytes)")
 
@@ -264,8 +264,8 @@ def run_compression_showdown():
     print(f"   Compression Ratio: {lzma_ratio:.2f}% ({lzma_bpc:.2f} bits/byte)")
     print(f"   Execution Time:   {lzma_time * 1000:.1f} ms")
 
-    # 2. Train VulTorch 1M Neural Compressor on GPU
-    print(f"\n⚡ VulTorch 1M Neural Compressor (Pure Vulkan GPU):")
+    # 2. Train VulkaNN 1M Neural Compressor on GPU
+    print(f"\n⚡ VulkaNN 1M Neural Compressor (Pure Vulkan GPU):")
     model = train_codec_model(data, epochs=15, batch_size=256, lr=0.005, device="vk:0")
 
     # 3. Compress with RangeCoder
@@ -280,7 +280,7 @@ def run_compression_showdown():
     with open("benchmark_doc.txt.vt", "wb") as f:
         f.write(vt_compressed)
 
-    print(f"\n📁 VulTorch Compressed Output:")
+    print(f"\n📁 VulkaNN Compressed Output:")
     print(f"   File:             benchmark_doc.txt.vt")
     print(f"   Size:             {vt_size:,} bytes")
     print(f"   Compression Ratio: {vt_ratio:.2f}% ({vt_bpc:.2f} bits/byte)")
@@ -291,14 +291,14 @@ def run_compression_showdown():
     print("🏆 FINAL RESULTS:")
     print(f"   Original Size:        {orig_size:,} bytes (100.0%)")
     print(f"   LZMA -9 Size:         {lzma_size:,} bytes ({lzma_ratio:.2f}%)")
-    print(f"   VulTorch 1M Size:     {vt_size:,} bytes ({vt_ratio:.2f}%)")
+    print(f"   VulkaNN 1M Size:     {vt_size:,} bytes ({vt_ratio:.2f}%)")
 
     diff = lzma_size - vt_size
     pct = (diff / lzma_size) * 100
     if diff > 0:
-        print(f"   🎉 VulTorch BEAT LZMA -9 by {pct:.1f}% ({diff:,} fewer bytes)!")
+        print(f"   🎉 VulkaNN BEAT LZMA -9 by {pct:.1f}% ({diff:,} fewer bytes)!")
     else:
-        print(f"   VulTorch vs LZMA diff: {diff} bytes")
+        print(f"   VulkaNN vs LZMA diff: {diff} bytes")
     print("=" * 70)
 
 

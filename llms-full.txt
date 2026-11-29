@@ -1,26 +1,26 @@
-# VulTorch Full API Reference
+# VulkaNN Full API Reference
 
 Single-file verified API reference for LLMs, code generation models, and AI coding assistants.
 
 ## 1. Package Structure
-- `vultorch`: Core tensor creation, math, contractions, compilation, and Vulkan runtime diagnostics.
-- `vultorch.nn`: Neural network modules, containers, activations, initializations, and normalization layers.
-- `vultorch.nn.functional` (or `vultorch.nn.F`): Functional stateless operations.
-- `vultorch.nn.init`: Parameter initializations (`xavier_uniform_`, `kaiming_normal_`, etc.).
-- `vultorch.nn.utils`: Gradient clipping (`clip_grad_norm_`, `clip_grad_value_`).
-- `vultorch.optim`: Optimizers (`SGD`, `Adam`, `AdamW`, `RMSprop`).
-- `vultorch.optim.lr_scheduler`: LR schedulers (`StepLR`, `CosineAnnealingLR`, `LinearLR`, `OneCycleLR`).
-- `vultorch.amp`: Automatic mixed precision (`autocast`, `GradScaler`).
-- `vultorch.autograd`: Reverse-mode autodiff, `Function`, `grad`, `no_grad`, `enable_grad`.
-- `vultorch.utils.data`: `Dataset`, `TensorDataset`, `DataLoader`.
-- `vultorch.utils.checkpoint`: Activation checkpointing (`checkpoint`).
-- `vultorch.linalg`: Linear algebra operations (`norm`, `vector_norm`, `matrix_norm`, `inv`, `solve`, `qr`, `svd`).
-- `vultorch.fft`: FFT operations (`fft`, `ifft`, `rfft`, `irfft`).
-- `vultorch.serialization`: Safetensors format reader/writer (`save_safetensors`, `load_safetensors`).
+- `vulkann`: Core tensor creation, math, contractions, compilation, and Vulkan runtime diagnostics.
+- `vulkann.nn`: Neural network modules, containers, activations, initializations, and normalization layers.
+- `vulkann.nn.functional` (or `vulkann.nn.F`): Functional stateless operations.
+- `vulkann.nn.init`: Parameter initializations (`xavier_uniform_`, `kaiming_normal_`, etc.).
+- `vulkann.nn.utils`: Gradient clipping (`clip_grad_norm_`, `clip_grad_value_`).
+- `vulkann.optim`: Optimizers (`SGD`, `Adam`, `AdamW`, `RMSprop`).
+- `vulkann.optim.lr_scheduler`: LR schedulers (`StepLR`, `CosineAnnealingLR`, `LinearLR`, `OneCycleLR`).
+- `vulkann.amp`: Automatic mixed precision (`autocast`, `GradScaler`).
+- `vulkann.autograd`: Reverse-mode autodiff, `Function`, `grad`, `no_grad`, `enable_grad`.
+- `vulkann.utils.data`: `Dataset`, `TensorDataset`, `DataLoader`.
+- `vulkann.utils.checkpoint`: Activation checkpointing (`checkpoint`).
+- `vulkann.linalg`: Linear algebra operations (`norm`, `vector_norm`, `matrix_norm`, `inv`, `solve`, `qr`, `svd`).
+- `vulkann.fft`: FFT operations (`fft`, `ifft`, `rfft`, `irfft`).
+- `vulkann.serialization`: Safetensors format reader/writer (`save_safetensors`, `load_safetensors`).
 
 ---
 
-## 2. Core `vultorch` API
+## 2. Core `vulkann` API
 ### Tensor Constructors
 - `torch.tensor(data, dtype=None, device=None, requires_grad=False)`
 - `torch.zeros(size, dtype=None, device=None, requires_grad=False)`
@@ -53,27 +53,27 @@ Single-file verified API reference for LLMs, code generation models, and AI codi
 - `torch.linalg.qr(A)` / `torch.linalg.svd(A)` / `torch.linalg.inv(A)`
 
 ### Compilation & Replay
-- `@vultorch.compile` (or `model = vultorch.compile(model)`): Captures forward/backward dispatches into a cached `VulkanGraph` and replays them on subsequent calls with bit-identical outputs and zero CPU dispatch overhead.
+- `@vulkann.compile` (or `model = vulkann.compile(model)`): Captures forward/backward dispatches into a cached `VulkanGraph` and replays them on subsequent calls with bit-identical outputs and zero CPU dispatch overhead.
 - `VulkanGraph`: Direct graph capture context manager:
   ```python
-  g = vultorch.VulkanGraph()
+  g = vulkann.VulkanGraph()
   with g.capture(device="vk:0"):
       y = model(x)
   g.replay()
   ```
 
-### Vulkan Diagnostics (`vultorch.vulkan`)
-- `vultorch.vulkan.is_available() -> bool`
-- `vultorch.vulkan.device_count() -> int`
-- `vultorch.vulkan.get_device_name(device_id=0) -> str`
-- `vultorch.vulkan.get_device_properties(device_id=0) -> dict`
-- `vultorch.vulkan.synchronize(device_id=0)`
-- `vultorch.vulkan.synchronize_all()`
-- `vultorch.vulkan.get_device_tflops(device_id=0) -> float`
+### Vulkan Diagnostics (`vulkann.vulkan`)
+- `vulkann.vulkan.is_available() -> bool`
+- `vulkann.vulkan.device_count() -> int`
+- `vulkann.vulkan.get_device_name(device_id=0) -> str`
+- `vulkann.vulkan.get_device_properties(device_id=0) -> dict`
+- `vulkann.vulkan.synchronize(device_id=0)`
+- `vulkann.vulkan.synchronize_all()`
+- `vulkann.vulkan.get_device_tflops(device_id=0) -> float`
 
 ---
 
-## 3. Neural Network Modules (`vultorch.nn`)
+## 3. Neural Network Modules (`vulkann.nn`)
 - Core: `nn.Module`, `nn.Parameter`, `nn.Sequential`, `nn.ModuleList`, `nn.ModuleDict`.
 - Layers:
   - `nn.Linear(in_features, out_features, bias=True)`
@@ -99,4 +99,4 @@ Single-file verified API reference for LLMs, code generation models, and AI codi
 - Multi-GPU:
   - `nn.DataParallel(module, device_ids=['all'], balance='auto')`: Dynamic heterogeneous multi-GPU container with closed-loop latency balancing.
 - Quantization:
-  - `vultorch.quantize(module, bits=4|8)`: In-place int4/int8 weight packing for high-throughput inference.
+  - `vulkann.quantize(module, bits=4|8)`: In-place int4/int8 weight packing for high-throughput inference.

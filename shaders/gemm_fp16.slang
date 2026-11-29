@@ -1,4 +1,4 @@
-// Native float16 GEMM kernels for VulTorch:
+// Native float16 GEMM kernels for VulkaNN:
 //   - gemm_fp16: 64x64 tiled SIMT GEMM with fp16 storage and fp32 accumulation
 //   - matmul_coopmat_fp16: 16x16x16 VK_KHR_cooperative_matrix fp16 GEMM (fp16 storage, fp16/fp32 accum)
 

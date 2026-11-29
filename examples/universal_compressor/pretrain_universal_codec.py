@@ -2,7 +2,7 @@
 """
 Pre-train Universal 10M Parameter Neural Text Codec on English Wikipedia (enwik8)
 using Heterogeneous Multi-GPU DataParallel (AMD Radeon RX 7900 XTX + NVIDIA RTX 3080)
-via VulTorch Pure Vulkan Compute.
+via VulkaNN Pure Vulkan Compute.
 """
 
 import os
@@ -10,10 +10,10 @@ import sys
 import time
 import hashlib
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
-from vultorch.models.compressor_10m import NeuralCompressor10M
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
+from vulkann.models.compressor_10m import NeuralCompressor10M
 
 
 def pretrain_universal_codec(
@@ -24,7 +24,7 @@ def pretrain_universal_codec(
     learning_rate: float = 0.003,
 ):
     print("=" * 80)
-    print("🌍 VulTorch Universal Neural Codec: Multi-GPU Foundation Pre-Training")
+    print("🌍 VulkaNN Universal Neural Codec: Multi-GPU Foundation Pre-Training")
     print("=" * 80)
 
     # 1. Discover available GPUs

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-VulTorch Example: Heterogeneous Multi-GPU DataParallel Training
+VulkaNN Example: Heterogeneous Multi-GPU DataParallel Training
 Concurrently trains a neural network across both AMD Radeon RX 7900 XTX (vk:0)
 and NVIDIA GeForce RTX 3080 (vk:1) in the exact same process!
 """
@@ -11,15 +11,15 @@ import numpy as np
 import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 
 def main():
     dev_count = torch.vulkan.device_count()
     print("=" * 70)
-    print("🚀 VulTorch Heterogeneous Multi-GPU DataParallel Demo")
+    print("🚀 VulkaNN Heterogeneous Multi-GPU DataParallel Demo")
     print(f"📦 Total Vulkan Devices Available: {dev_count}")
     for i in range(dev_count):
         print(f"   GPU {i}: {torch.vulkan.get_device_name(i)} [vk:{i}]")

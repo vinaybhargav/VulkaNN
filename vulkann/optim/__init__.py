@@ -1,10 +1,10 @@
 """
-VulTorch Optimizers (vultorch.optim)
+VulkaNN Optimizers (vulkann.optim)
 """
 
 import math
 from typing import List, Dict, Any, Iterable
-import vultorch
+import vulkann
 from ..tensor import Tensor
 from ..autograd import no_grad
 from . import lr_scheduler
@@ -111,7 +111,7 @@ class SGD(Optimizer):
                     mom_native = None
                     if momentum != 0.0:
                         if "momentum_buffer" not in param_state:
-                            param_state["momentum_buffer"] = vultorch.empty(
+                            param_state["momentum_buffer"] = vulkann.empty(
                                 p.shape, device=p.device
                             )
                             first_step = True
@@ -163,8 +163,8 @@ def _fused_adam_update(p, state, group, decoupled):
         return False
     if len(state) == 0:
         state["step"] = 0
-        state["exp_avg"] = vultorch.zeros_like(p)
-        state["exp_avg_sq"] = vultorch.zeros_like(p)
+        state["exp_avg"] = vulkann.zeros_like(p)
+        state["exp_avg_sq"] = vulkann.zeros_like(p)
     state["step"] += 1
     beta1, beta2 = group["betas"]
     p._native.adam_step_(
@@ -215,8 +215,8 @@ class Adam(Optimizer):
 
                 if len(state) == 0:
                     state["step"] = 0
-                    state["exp_avg"] = vultorch.zeros_like(p)
-                    state["exp_avg_sq"] = vultorch.zeros_like(p)
+                    state["exp_avg"] = vulkann.zeros_like(p)
+                    state["exp_avg_sq"] = vulkann.zeros_like(p)
 
                 exp_avg = state["exp_avg"]
                 exp_avg_sq = state["exp_avg_sq"]
@@ -278,8 +278,8 @@ class AdamW(Optimizer):
 
                 if len(state) == 0:
                     state["step"] = 0
-                    state["exp_avg"] = vultorch.zeros_like(p)
-                    state["exp_avg_sq"] = vultorch.zeros_like(p)
+                    state["exp_avg"] = vulkann.zeros_like(p)
+                    state["exp_avg_sq"] = vulkann.zeros_like(p)
 
                 exp_avg = state["exp_avg"]
                 exp_avg_sq = state["exp_avg_sq"]

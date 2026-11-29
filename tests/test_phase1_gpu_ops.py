@@ -1,6 +1,6 @@
 """
 Phase 1 Verification & Gradcheck Suite:
-- Zero host fallbacks (.numpy()) in vultorch.nn & vultorch.optim
+- Zero host fallbacks (.numpy()) in vulkann.nn & vulkann.optim
 - MaxPool2d forward + race-free input-centric gather backward (including overlapping k=3, s=2)
 - AvgPool2d (count_include_pad=True/False) & AdaptiveAvgPool2d forward + backward + gradcheck
 - Embedding forward + race-free backward with repeated indices and padding_idx
@@ -12,16 +12,16 @@ Phase 1 Verification & Gradcheck Suite:
 from pathlib import Path
 import numpy as np
 import pytest
-import vultorch
-import vultorch.nn as nn
-import vultorch.optim as optim
-from vultorch.testing import gradcheck
+import vulkann
+import vulkann.nn as nn
+import vulkann.optim as optim
+from vulkann.testing import gradcheck
 
 
 def _devices():
     devs = ["cpu"]
     try:
-        n = vultorch.vulkan.device_count()
+        n = vulkann.vulkan.device_count()
         devs.extend(f"vk:{i}" for i in range(n))
     except Exception:
         pass
@@ -32,9 +32,9 @@ DEVICES = _devices()
 
 
 def test_zero_host_fallbacks_in_nn_and_optim():
-    """Phase 1 Acceptance Criterion 1: 0 .numpy() calls in vultorch/nn and vultorch/optim."""
+    """Phase 1 Acceptance Criterion 1: 0 .numpy() calls in vulkann/nn and vulkann/optim."""
     root = Path(__file__).resolve().parent.parent
-    for rel in ("vultorch/nn/__init__.py", "vultorch/optim/__init__.py"):
+    for rel in ("vulkann/nn/__init__.py", "vulkann/optim/__init__.py"):
         src = (root / rel).read_text()
         matches = [
             (lineno, line)
@@ -60,26 +60,26 @@ def test_maxpool2d_gpu_matches_cpu_and_gradcheck(device, kernel_size, stride, pa
 
     # Compare device forward + backward against CPU reference
     pool_cpu = nn.MaxPool2d(kernel_size=kernel_size, stride=stride, padding=padding)
-    x_cpu = vultorch.tensor(x_np, device="cpu", requires_grad=True)
+    x_cpu = vulkann.tensor(x_np, device="cpu", requires_grad=True)
     g_np = rng.standard_normal(pool_cpu(x_cpu).shape).astype(np.float32)
 
     y_cpu = pool_cpu(x_cpu)
-    y_cpu.backward(vultorch.tensor(g_np, device="cpu"))
+    y_cpu.backward(vulkann.tensor(g_np, device="cpu"))
 
     pool_dev = nn.MaxPool2d(kernel_size=kernel_size, stride=stride, padding=padding)
-    x_dev = vultorch.tensor(x_np, device=device, requires_grad=True)
+    x_dev = vulkann.tensor(x_np, device=device, requires_grad=True)
     y_dev = pool_dev(x_dev)
-    y_dev.backward(vultorch.tensor(g_np, device=device))
+    y_dev.backward(vulkann.tensor(g_np, device=device))
 
     np.testing.assert_allclose(y_dev.numpy(), y_cpu.numpy(), rtol=1e-5, atol=1e-6)
     np.testing.assert_allclose(x_dev.grad.numpy(), x_cpu.grad.numpy(), rtol=1e-5, atol=1e-5)
 
     # Numerical gradcheck
     x_gc = x_np[:1, :1, :4, :4].copy()
-    w_gc = rng.standard_normal(pool_dev(vultorch.tensor(x_gc, device=device)).shape).astype(
+    w_gc = rng.standard_normal(pool_dev(vulkann.tensor(x_gc, device=device)).shape).astype(
         np.float32
     )
-    w_gc_t = vultorch.tensor(w_gc, device=device)
+    w_gc_t = vulkann.tensor(w_gc, device=device)
     assert gradcheck(
         lambda inp: (pool_dev(inp) * w_gc_t).sum(),
         x_gc,
@@ -98,24 +98,24 @@ def test_avgpool2d_and_adaptive_avgpool2d_gradcheck(device, count_include_pad):
 
     # Fixed-kernel AvgPool2d with overlapping stride and padding
     pool_cpu = nn.AvgPool2d(kernel_size=3, stride=2, padding=1, count_include_pad=count_include_pad)
-    x_cpu = vultorch.tensor(x_np, device="cpu", requires_grad=True)
+    x_cpu = vulkann.tensor(x_np, device="cpu", requires_grad=True)
     y_cpu = pool_cpu(x_cpu)
     g_np = rng.standard_normal(y_cpu.shape).astype(np.float32)
-    y_cpu.backward(vultorch.tensor(g_np, device="cpu"))
+    y_cpu.backward(vulkann.tensor(g_np, device="cpu"))
 
     pool_dev = nn.AvgPool2d(kernel_size=3, stride=2, padding=1, count_include_pad=count_include_pad)
-    x_dev = vultorch.tensor(x_np, device=device, requires_grad=True)
+    x_dev = vulkann.tensor(x_np, device=device, requires_grad=True)
     y_dev = pool_dev(x_dev)
-    y_dev.backward(vultorch.tensor(g_np, device=device))
+    y_dev.backward(vulkann.tensor(g_np, device=device))
 
     np.testing.assert_allclose(y_dev.numpy(), y_cpu.numpy(), rtol=1e-5, atol=1e-5)
     np.testing.assert_allclose(x_dev.grad.numpy(), x_cpu.grad.numpy(), rtol=1e-5, atol=1e-5)
 
     x_gc = x_np[:, :1, :4, :4].copy()
-    w_gc = rng.standard_normal(pool_dev(vultorch.tensor(x_gc, device=device)).shape).astype(
+    w_gc = rng.standard_normal(pool_dev(vulkann.tensor(x_gc, device=device)).shape).astype(
         np.float32
     )
-    w_gc_t = vultorch.tensor(w_gc, device=device)
+    w_gc_t = vulkann.tensor(w_gc, device=device)
     assert gradcheck(
         lambda inp: (pool_dev(inp) * w_gc_t).sum(),
         x_gc,
@@ -128,24 +128,24 @@ def test_avgpool2d_and_adaptive_avgpool2d_gradcheck(device, count_include_pad):
     # AdaptiveAvgPool2d (non-divisible 5x5 -> 2x2 and global 1x1)
     for out_sz in [(2, 2), (1, 1)]:
         adap_cpu = nn.AdaptiveAvgPool2d(out_sz)
-        xc = vultorch.tensor(x_np, device="cpu", requires_grad=True)
+        xc = vulkann.tensor(x_np, device="cpu", requires_grad=True)
         yc = adap_cpu(xc)
         ga = rng.standard_normal(yc.shape).astype(np.float32)
-        yc.backward(vultorch.tensor(ga, device="cpu"))
+        yc.backward(vulkann.tensor(ga, device="cpu"))
 
         adap_dev = nn.AdaptiveAvgPool2d(out_sz)
-        xd = vultorch.tensor(x_np, device=device, requires_grad=True)
+        xd = vulkann.tensor(x_np, device=device, requires_grad=True)
         yd = adap_dev(xd)
-        yd.backward(vultorch.tensor(ga, device=device))
+        yd.backward(vulkann.tensor(ga, device=device))
 
         np.testing.assert_allclose(yd.numpy(), yc.numpy(), rtol=1e-5, atol=1e-5)
         np.testing.assert_allclose(xd.grad.numpy(), xc.grad.numpy(), rtol=1e-5, atol=1e-5)
 
         x_gc2 = x_np[:, :1, :4, :4].copy()
-        w_gc2 = rng.standard_normal(adap_dev(vultorch.tensor(x_gc2, device=device)).shape).astype(
+        w_gc2 = rng.standard_normal(adap_dev(vulkann.tensor(x_gc2, device=device)).shape).astype(
             np.float32
         )
-        w_gc2_t = vultorch.tensor(w_gc2, device=device)
+        w_gc2_t = vulkann.tensor(w_gc2, device=device)
         assert gradcheck(
             lambda inp: (adap_dev(inp) * w_gc2_t).sum(),
             x_gc2,
@@ -169,12 +169,12 @@ def test_embedding_forward_backward_padding_idx(device):
     grad_out_np = rng.standard_normal((2, 5, dim)).astype(np.float32)
 
     emb = nn.Embedding(vocab_size, dim, padding_idx=padding_idx, device=device)
-    with vultorch.no_grad():
+    with vulkann.no_grad():
         emb.weight.copy_(w_np)
 
-    idx_t = vultorch.tensor(idx_np, device=device)
+    idx_t = vulkann.tensor(idx_np, device=device)
     out = emb(idx_t)
-    out.backward(vultorch.tensor(grad_out_np, device=device))
+    out.backward(vulkann.tensor(grad_out_np, device=device))
 
     # Expected forward
     expected_out = w_np[idx_np.astype(np.int64)]
@@ -204,13 +204,13 @@ def test_layernorm_and_rmsnorm_fused_backward(device):
 
     # --- LayerNorm ---
     ln = nn.LayerNorm(16, eps=eps, device=device)
-    with vultorch.no_grad():
+    with vulkann.no_grad():
         ln.weight.copy_(g_np)
         ln.bias.copy_(b_np)
 
-    x_t = vultorch.tensor(x_np, device=device, requires_grad=True)
+    x_t = vulkann.tensor(x_np, device=device, requires_grad=True)
     y_t = ln(x_t)
-    y_t.backward(vultorch.tensor(dy_np, device=device))
+    y_t.backward(vulkann.tensor(dy_np, device=device))
 
     # Analytical reference in float64
     x64 = x_np.astype(np.float64)
@@ -243,12 +243,12 @@ def test_layernorm_and_rmsnorm_fused_backward(device):
 
     # --- RMSNorm ---
     rms = nn.RMSNorm(16, eps=eps, device=device)
-    with vultorch.no_grad():
+    with vulkann.no_grad():
         rms.weight.copy_(g_np)
 
-    xr_t = vultorch.tensor(x_np, device=device, requires_grad=True)
+    xr_t = vulkann.tensor(x_np, device=device, requires_grad=True)
     yr_t = rms(xr_t)
-    yr_t.backward(vultorch.tensor(dy_np, device=device))
+    yr_t.backward(vulkann.tensor(dy_np, device=device))
 
     ms = (x64**2).mean(axis=-1, keepdims=True)
     inv_rms = 1.0 / np.sqrt(ms + eps)
@@ -281,8 +281,8 @@ def test_fused_sgd_matches_unfused(device, momentum, dampening, weight_decay, ne
     p0 = rng.standard_normal((64, 32)).astype(np.float32)
     grads = [rng.standard_normal((64, 32)).astype(np.float32) for _ in range(4)]
 
-    p_fused = nn.Parameter(vultorch.tensor(p0.copy(), device=device))
-    p_unfused = nn.Parameter(vultorch.tensor(p0.copy(), device=device))
+    p_fused = nn.Parameter(vulkann.tensor(p0.copy(), device=device))
+    p_unfused = nn.Parameter(vulkann.tensor(p0.copy(), device=device))
 
     opt_fused = optim.SGD(
         [p_fused],
@@ -304,8 +304,8 @@ def test_fused_sgd_matches_unfused(device, momentum, dampening, weight_decay, ne
     )
 
     for g_np in grads:
-        p_fused.grad = vultorch.tensor(g_np.copy(), device=device)
-        p_unfused.grad = vultorch.tensor(g_np.copy(), device=device)
+        p_fused.grad = vulkann.tensor(g_np.copy(), device=device)
+        p_unfused.grad = vulkann.tensor(g_np.copy(), device=device)
         opt_fused.step()
         opt_unfused.step()
 
@@ -314,7 +314,7 @@ def test_fused_sgd_matches_unfused(device, momentum, dampening, weight_decay, ne
 
 @pytest.mark.parametrize("device", DEVICES)
 def test_gpu_dropout_reconstructs_exact_mask_in_backward(device):
-    vultorch.manual_seed(12345)
+    vulkann.manual_seed(12345)
     p = 0.35
     x_np = np.ones((256, 256), dtype=np.float32) * 2.0
     dy_np = np.ones((256, 256), dtype=np.float32) * 3.0
@@ -322,9 +322,9 @@ def test_gpu_dropout_reconstructs_exact_mask_in_backward(device):
     drop = nn.Dropout(p=p)
     drop.train()
 
-    x = vultorch.tensor(x_np, device=device, requires_grad=True)
+    x = vulkann.tensor(x_np, device=device, requires_grad=True)
     y = drop(x)
-    y.backward(vultorch.tensor(dy_np, device=device))
+    y.backward(vulkann.tensor(dy_np, device=device))
 
     # Forward mask = y / x, Backward reconstructed mask = dx / dy
     fwd_mask = y.numpy() / x_np
@@ -361,9 +361,9 @@ def test_abs_softsign_and_clamp_gradcheck(device):
         device=device,
     )
 
-    # 2. Tensor.clamp(min, max), clamp(min=...), clamp(max=...), and vultorch.clamp
+    # 2. Tensor.clamp(min, max), clamp(min=...), clamp(max=...), and vulkann.clamp
     assert gradcheck(
-        lambda t: (vultorch.clamp(t, min=-0.5, max=0.5) * 2.0).sum(),
+        lambda t: (vulkann.clamp(t, min=-0.5, max=0.5) * 2.0).sum(),
         x_np,
         eps=1e-3,
         rtol=1e-2,
@@ -412,15 +412,15 @@ def test_dataparallel_multi_head_tuple_and_dict_outputs():
     net = MultiHeadNet(device=master_dev)
     dp = nn.DataParallel(net, device_ids=devs, balance="tflops")
 
-    x = vultorch.randn(16, 8, device=master_dev, requires_grad=True)
+    x = vulkann.randn(16, 8, device=master_dev, requires_grad=True)
     h1, h2 = dp(x)
 
-    assert isinstance(h1, vultorch.Tensor) and isinstance(h2, vultorch.Tensor)
+    assert isinstance(h1, vulkann.Tensor) and isinstance(h2, vulkann.Tensor)
     assert h1.shape == (16, 4)
     assert h2.shape == (16, 3)
 
     # Verify against single-device execution on master_dev
-    with vultorch.no_grad():
+    with vulkann.no_grad():
         ref1, ref2 = net(x)
     np.testing.assert_allclose(h1.numpy(), ref1.numpy(), rtol=1e-4, atol=1e-4)
     np.testing.assert_allclose(h2.numpy(), ref2.numpy(), rtol=1e-4, atol=1e-4)

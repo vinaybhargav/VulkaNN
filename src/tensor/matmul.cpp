@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 namespace
@@ -41,7 +41,7 @@ constexpr MatmulCandidate kMatmulCandidates[] = {
     {"gemm_t128_k16_r8", 128u, 4u * 16u * 2u * (128u + 1u), 256u, MatmulRequirement::None, true},
     {"gemm_vec4_t128x64_k16", 128u, 12608u, 256u, MatmulRequirement::Vec4Aligned, true},
     {"gemm_vec4_t128x128_k16", 128u, 16704u, 256u, MatmulRequirement::Vec4Aligned, true},
-    // Legacy entry-point aliases kept selectable via VULTORCH_MATMUL_KERNEL.
+    // Legacy entry-point aliases kept selectable via VULKANN_MATMUL_KERNEL.
     {"matmul", 32u, 4u * 16u * 2u * (32u + 1u), 256u, MatmulRequirement::None, false},
     {"matmul_tiled64", 64u, 4u * 16u * 2u * (64u + 1u), 256u, MatmulRequirement::None, false},
     {"matmul_tiled", 128u, 4u * 16u * 2u * (128u + 1u), 256u, MatmulRequirement::None, false},
@@ -76,12 +76,12 @@ bool env_flag_enabled(const char *name, bool default_value)
 //
 // 1. Filter by what the device reports it can run (shared memory, workgroup
 //    size, tile fits the problem).
-// 2. Honour VULTORCH_MATMUL_KERNEL=<shader> for benchmarking a specific
+// 2. Honour VULKANN_MATMUL_KERNEL=<shader> for benchmarking a specific
 // variant.
 // 3. Measure the survivors once and cache the winner per (device, M, N, K,
 // trans).
 //    Training reuses a handful of shapes, so this cost is paid a few times.
-// VULTORCH_AUTOTUNE=0 disables step 3 and takes the largest viable tile.
+// VULKANN_AUTOTUNE=0 disables step 3 and takes the largest viable tile.
 MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, uint32_t K,
                                   bool trans_a, bool trans_b, bool vec4_aligned,
                                   const MatmulDispatch &run)
@@ -124,7 +124,7 @@ MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, ui
     // 2. Explicit override, read every call so it can be changed at runtime
     //    (benchmarks and tests). Not cached: an override must win over the
     //    measurement cache.
-    const char *const forced = std::getenv("VULTORCH_MATMUL_KERNEL");
+    const char *const forced = std::getenv("VULKANN_MATMUL_KERNEL");
     if (forced != nullptr)
     {
         const std::string wanted(forced);
@@ -156,7 +156,7 @@ MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, ui
             return it->second;
     }
 
-    if (!env_flag_enabled("VULTORCH_AUTOTUNE", true))
+    if (!env_flag_enabled("VULKANN_AUTOTUNE", true))
         return auto_candidates.back();
 
     MatmulChoice best = auto_candidates.front();
@@ -608,4 +608,4 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
     return out;
 }
 
-} // namespace vultorch
+} // namespace vulkann

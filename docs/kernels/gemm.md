@@ -84,7 +84,7 @@ So `select_matmul_shader` does:
    workgroup requirement the device does not report. This is the only place
    device differences are assumed — and they are *queried*, not inferred from a
    vendor ID.
-2. **Honour an explicit override.** `VULTORCH_MATMUL_KERNEL=<shader>` pins one
+2. **Honour an explicit override.** `VULKANN_MATMUL_KERNEL=<shader>` pins one
    variant for benchmarking. It is re-read on every call so tests and benchmark
    harnesses can switch mid-process, and it bypasses the cache.
 3. **Skip tiny problems.** Under 1 MFLOP the launch cost dominates; tiling
@@ -94,7 +94,7 @@ So `select_matmul_shader` does:
    first runs of a kernel happen while the GPU ramps clocks and the decision
    would otherwise be made by the power governor.
 
-`VULTORCH_AUTOTUNE=0` disables step 4 and takes the largest viable tile.
+`VULKANN_AUTOTUNE=0` disables step 4 and takes the largest viable tile.
 
 The measured-selection result above reproduces exactly this: auto picks the
 row-wise winner at all three sizes.
@@ -118,9 +118,9 @@ row-wise winner at all three sizes.
 
 ```bash
 # compare variants on identical inputs
-VULTORCH_MATMUL_KERNEL=matmul        .venv/bin/python benchmarks/bench_dispatch.py
-VULTORCH_MATMUL_KERNEL=matmul_tiled64 .venv/bin/python benchmarks/bench_dispatch.py
-VULTORCH_MATMUL_KERNEL=matmul_tiled   .venv/bin/python benchmarks/bench_dispatch.py
+VULKANN_MATMUL_KERNEL=matmul        .venv/bin/python benchmarks/bench_dispatch.py
+VULKANN_MATMUL_KERNEL=matmul_tiled64 .venv/bin/python benchmarks/bench_dispatch.py
+VULKANN_MATMUL_KERNEL=matmul_tiled   .venv/bin/python benchmarks/bench_dispatch.py
 .venv/bin/python benchmarks/bench_dispatch.py          # auto
 ```
 
@@ -168,6 +168,6 @@ fp16 tensor dtype, not a kernel change.
   cannot exceed the same bandwidth roof as the SIMT kernels.
 
 Until it beats the SIMT kernels it stays opt-in
-(`VULTORCH_MATMUL_KERNEL=matmul_coopmat`), excluded from automatic selection so
+(`VULKANN_MATMUL_KERNEL=matmul_coopmat`), excluded from automatic selection so
 it neither wastes autotune time nor silently changes numerics. Correctness is
 still pinned by `tests/test_kernel_selection.py`.

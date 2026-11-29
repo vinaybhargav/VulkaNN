@@ -1,12 +1,12 @@
 # Universal Neural Text Compressor Example Project
 
-A complete, self-contained neural text compression project showcasing **VulTorch**'s capabilities for deep autoregressive probability modeling, multi-GPU training, and lossless arithmetic range coding.
+A complete, self-contained neural text compression project showcasing **VulkaNN**'s capabilities for deep autoregressive probability modeling, multi-GPU training, and lossless arithmetic range coding.
 
 ## Key Features Showcased
 1. **Deep Autoregressive Architecture:**
    - 1M-parameter embedding + dense autoregressive MLP with residual connections predicting byte probability distributions $P(b_t \mid b_{<t})$.
 2. **Heterogeneous Multi-GPU Training:**
-   - Seamlessly balances training batches across mixed-vendor GPUs (e.g. Intel Iris Xe + NVIDIA RTX) via `vultorch.nn.DataParallel`.
+   - Seamlessly balances training batches across mixed-vendor GPUs (e.g. Intel Iris Xe + NVIDIA RTX) via `vulkann.nn.DataParallel`.
 3. **Lossless Arithmetic Range Coding:**
    - Custom 32-bit integer arithmetic range encoder & decoder driven by GPU neural likelihood estimates, delivering 100% bit-exact lossless roundtrips.
 
@@ -16,7 +16,7 @@ A complete, self-contained neural text compression project showcasing **VulTorch
 - `test_lossless_roundtrip.py`: Verification script confirming byte-for-byte exact matches and SHA-256 parity.
 - `pretrain_universal_codec.py`: Script to pretrain a universal neural codec across multi-domain text corpora.
 - `download_benchmark_data.py`: Downloads standard compression benchmarks (e.g., enwik8 / Calgary corpus).
-- `benchmark_vs_cpu.py`: Comprehensive benchmark suite comparing VulTorch Multi-GPU against CPU compressors (LZMA, gzip).
+- `benchmark_vs_cpu.py`: Comprehensive benchmark suite comparing VulkaNN Multi-GPU against CPU compressors (LZMA, gzip).
 - `sample_book.txt`: Standard text corpus for training and compression testing.
 
 ## Quick Start

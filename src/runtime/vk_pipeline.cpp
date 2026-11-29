@@ -6,7 +6,7 @@
 #include <iostream>
 #include <stdexcept>
 
-namespace vultorch
+namespace vulkann
 {
 
 namespace
@@ -18,11 +18,11 @@ std::string get_pipeline_cache_path(uint32_t device_id)
     std::filesystem::path dir;
     if (home && *home)
     {
-        dir = std::filesystem::path(home) / ".cache" / "vultorch";
+        dir = std::filesystem::path(home) / ".cache" / "vulkann";
     }
     else
     {
-        dir = std::filesystem::temp_directory_path() / "vultorch_cache";
+        dir = std::filesystem::temp_directory_path() / "vulkann_cache";
     }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -454,4 +454,4 @@ void VulkanPipelineManager::dispatch(uint32_t device_id, const std::string &shad
         buffers);
 }
 
-} // namespace vultorch
+} // namespace vulkann

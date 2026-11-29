@@ -1,11 +1,11 @@
 import pytest
-import vultorch as torch
+import vulkann as torch
 import time
 import os
 
 
 def test_pipeline_cache_persistence():
-    cache_dir = os.path.expanduser("~/.cache/vultorch")
+    cache_dir = os.path.expanduser("~/.cache/vulkann")
     assert os.path.exists(cache_dir)
     # Exercise a dispatch on vk:0 and vk:1
     for dev_id in range(torch.vulkan.device_count()):

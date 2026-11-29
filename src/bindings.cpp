@@ -10,7 +10,7 @@
 #include <vector>
 
 namespace py = pybind11;
-using namespace vultorch;
+using namespace vulkann;
 
 namespace
 {
@@ -69,9 +69,9 @@ py::array ensure_contiguous_numpy_for_dtype(const py::array &arr, ScalarType tar
 
 } // namespace
 
-PYBIND11_MODULE(_vultorch_backend, m)
+PYBIND11_MODULE(_vulkann_backend, m)
 {
-    m.doc() = "VulTorch: High-Performance Vulkan-Native Deep Learning Engine";
+    m.doc() = "VulkaNN: High-Performance Vulkan-Native Deep Learning Engine";
 
     // Ensure Vulkan pipelines and pooled buffers are cleaned up before Python
     // process teardown (while GPU drivers and ThreadPoolExecutor are still

@@ -11,7 +11,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-namespace vultorch
+namespace vulkann
 {
 
 class VulkanBuffer
@@ -182,4 +182,4 @@ class VulkanMemoryManager
     static VkDeviceSize bucket_size(VkDeviceSize size_bytes);
 };
 
-} // namespace vultorch
+} // namespace vulkann

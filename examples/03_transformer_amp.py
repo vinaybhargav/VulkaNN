@@ -3,10 +3,10 @@ Example 03: Transformer with AMP
 Multihead Attention, Rotary Embeddings, SwiGLU, Autocast & GradScaler.
 """
 
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
-from vultorch.optim import lr_scheduler
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
+from vulkann.optim import lr_scheduler
 
 
 class TransformerBlock(nn.Module):

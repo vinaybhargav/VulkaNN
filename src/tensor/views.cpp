@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::as_strided(const std::vector<int64_t> &new_shape,
@@ -242,4 +242,4 @@ std::shared_ptr<NativeTensor> NativeTensor::slice_dim0(int64_t start, int64_t en
     return slice_view(0, start, end, 1);
 }
 
-} // namespace vultorch
+} // namespace vulkann

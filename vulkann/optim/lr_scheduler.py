@@ -1,5 +1,5 @@
 """
-Learning Rate Schedulers (vultorch.optim.lr_scheduler)
+Learning Rate Schedulers (vulkann.optim.lr_scheduler)
 """
 
 import math

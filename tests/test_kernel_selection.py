@@ -7,7 +7,7 @@ real and (b) every variant the framework might pick is numerically correct.
 import numpy as np
 import pytest
 
-import vultorch as torch
+import vulkann as torch
 
 GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
 
@@ -63,7 +63,7 @@ GEMM_VARIANTS = [
     ],
 )
 def test_gemm_variant_matches_numpy(device, shader, shape, monkeypatch):
-    monkeypatch.setenv("VULTORCH_MATMUL_KERNEL", shader)
+    monkeypatch.setenv("VULKANN_MATMUL_KERNEL", shader)
     rows, inner, cols = shape
 
     a_np, b_np = _rand((rows, inner), 1), _rand((inner, cols), 2)
@@ -75,7 +75,7 @@ def test_gemm_variant_matches_numpy(device, shader, shape, monkeypatch):
 
 def test_tiny_matmul_still_matches_numpy(monkeypatch):
     """Below the autotune threshold the baseline kernel must still be correct."""
-    monkeypatch.delenv("VULTORCH_MATMUL_KERNEL", raising=False)
+    monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
     a_np, b_np = _rand((4, 5), 3), _rand((5, 6), 4)
     a = torch.tensor(a_np, device="vk:0")
     b = torch.tensor(b_np, device="vk:0")
@@ -84,7 +84,7 @@ def test_tiny_matmul_still_matches_numpy(monkeypatch):
 
 def test_repeated_shapes_are_stable(monkeypatch):
     """The cached choice must produce identical results on every call."""
-    monkeypatch.delenv("VULTORCH_MATMUL_KERNEL", raising=False)
+    monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
     a = torch.tensor(_rand((512, 512), 5), device="vk:0")
     b = torch.tensor(_rand((512, 512), 6), device="vk:0")
 
@@ -94,8 +94,8 @@ def test_repeated_shapes_are_stable(monkeypatch):
 
 
 def test_autograd_through_tuned_matmul(monkeypatch):
-    monkeypatch.delenv("VULTORCH_MATMUL_KERNEL", raising=False)
-    import vultorch.nn as nn
+    monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
+    import vulkann.nn as nn
 
     layer = nn.Linear(256, 512).to("vk:0")
     x = torch.tensor(_rand((128, 256), 7), device="vk:0", requires_grad=True)
@@ -122,7 +122,7 @@ def test_coopmat_variant_matches_reference(shape, monkeypatch):
     from that, not tuned until the test passed; a structurally wrong kernel
     produces errors orders of magnitude larger.
     """
-    monkeypatch.setenv("VULTORCH_MATMUL_KERNEL", "matmul_coopmat")
+    monkeypatch.setenv("VULKANN_MATMUL_KERNEL", "matmul_coopmat")
     rows, inner, cols = shape
 
     a_np, b_np = _rand((rows, inner), 11), _rand((inner, cols), 12)
@@ -136,7 +136,7 @@ def test_coopmat_variant_matches_reference(shape, monkeypatch):
 @pytest.mark.skipif(not _has_fp16_coopmat(), reason="requires 16x16x16 f16 cooperative matrix")
 def test_coopmat_is_not_selected_automatically(monkeypatch):
     """A variant that loses the measurement must not be picked on its own."""
-    monkeypatch.delenv("VULTORCH_MATMUL_KERNEL", raising=False)
+    monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
     a = torch.tensor(_rand((128, 128), 13), device="vk:0")
     b = torch.tensor(_rand((128, 128), 14), device="vk:0")
     # If the coopmat kernel were auto-selected the result would carry f16 error;
@@ -147,7 +147,7 @@ def test_coopmat_is_not_selected_automatically(monkeypatch):
 @pytest.mark.parametrize("device", GPU_DEVICES)
 @pytest.mark.parametrize("shader", [v for v in GEMM_VARIANTS if v.startswith("gemm_")])
 def test_batched_gemm_variant_matches_numpy(device, shader, monkeypatch):
-    monkeypatch.setenv("VULTORCH_MATMUL_KERNEL", shader)
+    monkeypatch.setenv("VULKANN_MATMUL_KERNEL", shader)
     a_np, b_np = _rand((3, 70, 45), 3), _rand((3, 45, 150), 4)
     out = torch.tensor(a_np, device=device) @ torch.tensor(b_np, device=device)
     np.testing.assert_allclose(out.numpy(), a_np @ b_np, rtol=1e-3, atol=1e-3)

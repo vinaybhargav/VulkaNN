@@ -11,9 +11,9 @@ import time
 import numpy as np
 import pytest
 
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 
 DEVICES = ["cpu"] + [f"vk:{i}" for i in range(torch.vulkan.device_count())]
@@ -261,7 +261,7 @@ def test_multi_dtype_casts_arithmetic_reductions_and_indices(dev):
         np.array([0, 5, 255], dtype=np.uint8),
     )
 
-    # Comparisons return vultorch.bool
+    # Comparisons return vulkann.bool
     cmp_gt = base > 1.0
     cmp_eq = base == 0.0
     cmp_ne = base != 0.0

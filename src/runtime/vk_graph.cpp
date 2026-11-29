@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <stdexcept>
 
-namespace vultorch
+namespace vulkann
 {
 
 namespace
@@ -218,4 +218,4 @@ void VulkanGraph::replay()
     device_ctx->dispatches_recorded.fetch_add(dispatches, std::memory_order_relaxed);
 }
 
-} // namespace vultorch
+} // namespace vulkann

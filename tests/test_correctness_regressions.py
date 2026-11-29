@@ -8,8 +8,8 @@ regression rather than a feature test.
 import numpy as np
 import pytest
 
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 DEVICES = ["cpu"] + (["vk:0"] if torch.vulkan.device_count() > 0 else [])
 

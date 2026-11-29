@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-VulTorch Example: Training a Multi-Layer Perceptron (MLP) on AMD Radeon RX 7900 XTX via Vulkan
+VulkaNN Example: Training a Multi-Layer Perceptron (MLP) on AMD Radeon RX 7900 XTX via Vulkan
 """
 
 import numpy as np
 import time
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
-from vultorch.utils.data import TensorDataset, DataLoader
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
+from vulkann.utils.data import TensorDataset, DataLoader
 
 
 def generate_synthetic_mnist(num_samples=1000):
@@ -43,7 +43,7 @@ def main():
     device = "vk:0"
     device_name = torch.vulkan.get_device_name(0)
     print("=" * 65)
-    print(f"🔥 VulTorch MLP Training Demonstration")
+    print(f"🔥 VulkaNN MLP Training Demonstration")
     print(f"🎮 Target Hardware: {device_name} ({device})")
     print(f"🛡️  Proprietary Drivers: NONE (Pure Open Vulkan Compute)")
     print("=" * 65)

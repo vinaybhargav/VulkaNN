@@ -10,7 +10,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-namespace vultorch
+namespace vulkann
 {
 
 class VulkanBuffer;
@@ -297,4 +297,4 @@ class VulkanManager
     void synchronize_all();
 };
 
-} // namespace vultorch
+} // namespace vulkann

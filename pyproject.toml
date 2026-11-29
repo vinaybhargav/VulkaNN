@@ -3,7 +3,7 @@ requires = ["scikit-build-core>=0.10", "pybind11>=2.11"]
 build-backend = "scikit_build_core.build"
 
 [project]
-name = "vultorch"
+name = "vulkann"
 version = "0.1.0"
 description = "Vendor-agnostic deep learning on pure Vulkan compute"
 readme = "README.md"
@@ -37,15 +37,15 @@ keywords = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/vinayb/VulTorch"
-Documentation = "https://github.com/vinayb/VulTorch/blob/main/README.md"
-Repository = "https://github.com/vinayb/VulTorch.git"
-Issues = "https://github.com/vinayb/VulTorch/issues"
+Homepage = "https://github.com/vinayb/VulkaNN"
+Documentation = "https://github.com/vinayb/VulkaNN/blob/main/README.md"
+Repository = "https://github.com/vinayb/VulkaNN.git"
+Issues = "https://github.com/vinayb/VulkaNN/issues"
 
 [tool.scikit-build]
 # The wheel layout is defined solely by CMakeLists.txt install() rules. Copying
 # the source package would also sweep up the in-place development artifacts
-# (.so / .spv) that the dev build places in vultorch/, and scikit-build-core's
+# (.so / .spv) that the dev build places in vulkann/, and scikit-build-core's
 # wheel.exclude applies to CMake-installed files too, so it cannot be used to
 # separate the two.
 wheel.packages = []
@@ -53,7 +53,7 @@ build-dir = "build/{wheel_tag}"
 cmake.version = ">=3.18"
 
 [tool.scikit-build.cmake.define]
-VULTORCH_DEV_COPY_ARTIFACTS = "OFF"
+VULKANN_DEV_COPY_ARTIFACTS = "OFF"
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

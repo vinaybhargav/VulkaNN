@@ -1,10 +1,10 @@
 """
-Parameter Initializations (vultorch.nn.init)
+Parameter Initializations (vulkann.nn.init)
 """
 
 import math
 from typing import Tuple
-import vultorch
+import vulkann
 from ..tensor import Tensor
 from ..autograd import no_grad
 
@@ -49,7 +49,7 @@ def calculate_gain(nonlinearity: str, param: float = None) -> float:
 
 def uniform_(tensor: Tensor, a: float = 0.0, b: float = 1.0) -> Tensor:
     with no_grad():
-        r = vultorch.rand(tensor.shape, device=tensor.device, dtype=tensor.dtype)
+        r = vulkann.rand(tensor.shape, device=tensor.device, dtype=tensor.dtype)
         val = r * (b - a) + a
         tensor.copy_(val)
         return tensor
@@ -57,7 +57,7 @@ def uniform_(tensor: Tensor, a: float = 0.0, b: float = 1.0) -> Tensor:
 
 def normal_(tensor: Tensor, mean: float = 0.0, std: float = 1.0) -> Tensor:
     with no_grad():
-        r = vultorch.randn(tensor.shape, device=tensor.device, dtype=tensor.dtype)
+        r = vulkann.randn(tensor.shape, device=tensor.device, dtype=tensor.dtype)
         val = r * std + mean
         tensor.copy_(val)
         return tensor
@@ -65,7 +65,7 @@ def normal_(tensor: Tensor, mean: float = 0.0, std: float = 1.0) -> Tensor:
 
 def constant_(tensor: Tensor, val: float) -> Tensor:
     with no_grad():
-        c = vultorch.full(tensor.shape, val, device=tensor.device, dtype=tensor.dtype)
+        c = vulkann.full(tensor.shape, val, device=tensor.device, dtype=tensor.dtype)
         tensor.copy_(c)
         return tensor
 
@@ -82,7 +82,7 @@ def eye_(tensor: Tensor) -> Tensor:
     with no_grad():
         if tensor.dim() != 2:
             raise ValueError("Only 2D tensors supported for eye_")
-        e = vultorch.eye(tensor.shape[0], tensor.shape[1], device=tensor.device, dtype=tensor.dtype)
+        e = vulkann.eye(tensor.shape[0], tensor.shape[1], device=tensor.device, dtype=tensor.dtype)
         tensor.copy_(e)
         return tensor
 

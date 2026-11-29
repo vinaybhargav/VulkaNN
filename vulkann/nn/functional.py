@@ -1,6 +1,6 @@
 from typing import Sequence, Union, Optional, Tuple
 import math
-import vultorch
+import vulkann
 from ..tensor import Tensor, _check_same_device
 from ..autograd import Node, is_grad_enabled
 
@@ -189,7 +189,7 @@ def scaled_dot_product_attention(
       - Zero O(S^2) global memory allocation when attn_mask is None.
       - Supports causal masking (`is_causal=True`), custom `scale`, and Grouped-Query
         Attention (GQA: `query` has `H_q` heads, `key`/`value` have `H_kv` heads where `H_q % H_kv == 0`).
-      - Supports automatic mixed precision (`vultorch.amp.autocast`).
+      - Supports automatic mixed precision (`vulkann.amp.autocast`).
     """
     _check_same_device(query, key, "scaled_dot_product_attention")
     _check_same_device(query, value, "scaled_dot_product_attention")
@@ -444,8 +444,8 @@ def dropout(input: Tensor, p: float = 0.5, training: bool = True) -> Tensor:
     if not training or p <= 0.0:
         return input
     if p >= 1.0:
-        return vultorch.zeros_like(input)
-    seed, offset = vultorch._next_philox_state()
+        return vulkann.zeros_like(input)
+    seed, offset = vulkann._next_philox_state()
     out_nat = input._native.dropout_philox(float(p), seed, offset)
     req_grad = input.requires_grad and is_grad_enabled()
     out = Tensor._from_native(out_nat, input.device, req_grad)
@@ -538,8 +538,8 @@ def kl_div(
 def one_hot(tensor: Tensor, num_classes: int = -1) -> Tensor:
     if num_classes <= 0:
         num_classes = int(tensor.amax().item()) + 1
-    z = vultorch.zeros(*tensor.shape, num_classes, device=tensor.device, dtype=vultorch.int64)
-    idx = tensor.unsqueeze(-1).cast(vultorch.int64)
+    z = vulkann.zeros(*tensor.shape, num_classes, device=tensor.device, dtype=vulkann.int64)
+    idx = tensor.unsqueeze(-1).cast(vulkann.int64)
     return z.scatter(-1, idx, 1)
 
 
@@ -791,34 +791,34 @@ def interpolate(
         if oh % H == 0 and ow % W == 0:
             return input.repeat_interleave(oh // H, dim=-2).repeat_interleave(ow // W, dim=-1)
         iy = (
-            vultorch.linspace(0, H - 1, oh, device=dev).round().clamp(0, H - 1).cast(vultorch.int32)
+            vulkann.linspace(0, H - 1, oh, device=dev).round().clamp(0, H - 1).cast(vulkann.int32)
         )
         ix = (
-            vultorch.linspace(0, W - 1, ow, device=dev).round().clamp(0, W - 1).cast(vultorch.int32)
+            vulkann.linspace(0, W - 1, ow, device=dev).round().clamp(0, W - 1).cast(vulkann.int32)
         )
         return input.index_select(-2, iy).index_select(-1, ix)
 
     # Bilinear interpolation using GPU index_select + lerp (full autograd)
     ac = bool(align_corners) if align_corners is not None else False
     if ac and oh > 1:
-        ys = vultorch.linspace(0.0, float(H - 1), oh, device=dev)
+        ys = vulkann.linspace(0.0, float(H - 1), oh, device=dev)
     else:
-        ys = ((vultorch.arange(oh, device=dev) + 0.5) * (float(H) / float(oh)) - 0.5).clamp(
+        ys = ((vulkann.arange(oh, device=dev) + 0.5) * (float(H) / float(oh)) - 0.5).clamp(
             0.0, float(H - 1)
         )
     if ac and ow > 1:
-        xs = vultorch.linspace(0.0, float(W - 1), ow, device=dev)
+        xs = vulkann.linspace(0.0, float(W - 1), ow, device=dev)
     else:
-        xs = ((vultorch.arange(ow, device=dev) + 0.5) * (float(W) / float(ow)) - 0.5).clamp(
+        xs = ((vulkann.arange(ow, device=dev) + 0.5) * (float(W) / float(ow)) - 0.5).clamp(
             0.0, float(W - 1)
         )
 
-    y0 = ys.floor().clamp(0, H - 1).cast(vultorch.int32)
-    y1 = (ys.floor() + 1.0).clamp(0, H - 1).cast(vultorch.int32)
+    y0 = ys.floor().clamp(0, H - 1).cast(vulkann.int32)
+    y1 = (ys.floor() + 1.0).clamp(0, H - 1).cast(vulkann.int32)
     wy = (ys - ys.floor()).reshape((1, 1, oh, 1))
 
-    x0 = xs.floor().clamp(0, W - 1).cast(vultorch.int32)
-    x1 = (xs.floor() + 1.0).clamp(0, W - 1).cast(vultorch.int32)
+    x0 = xs.floor().clamp(0, W - 1).cast(vulkann.int32)
+    x1 = (xs.floor() + 1.0).clamp(0, W - 1).cast(vulkann.int32)
     wx = (xs - xs.floor()).reshape((1, 1, 1, ow))
 
     top = input.index_select(-2, y0)
