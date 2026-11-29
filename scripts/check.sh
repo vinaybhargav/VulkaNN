@@ -26,7 +26,7 @@ else
 fi
 
 echo "==> C++ backend (warnings are errors)"
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVULKANN_WERROR=ON >/dev/null
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVULKANN_WERROR=ON -DPython_EXECUTABLE="$PY" >/dev/null
 cmake --build build -j"$(nproc 2>/dev/null || echo 4)"
 
 echo "==> Codec CLI"
