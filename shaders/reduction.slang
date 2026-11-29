@@ -59,9 +59,12 @@ void reduction(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     }
     GroupMemoryBarrierWithGroupSync();
 
-    // Step 2: Leader subgroup reduces results from all subgroups
+    // Step 2: Leader subgroup reduces results from all subgroups (handles wave_size < num_subgroups, e.g. wave8)
     if (tid < wave_size) {
-        float sub_val = (tid < num_subgroups) ? s_wave_acc[tid] : init_val(pc.op_type);
+        float sub_val = init_val(pc.op_type);
+        for (uint s = tid; s < num_subgroups; s += wave_size) {
+            sub_val = reduce_op(sub_val, s_wave_acc[s], pc.op_type);
+        }
         float final_val = wave_reduce(sub_val, pc.op_type);
         if (tid == 0u) {
             dataOut[row] = final_val;

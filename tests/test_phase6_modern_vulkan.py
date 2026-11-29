@@ -53,4 +53,4 @@ def test_device_capabilities_reported():
         assert "subgroup_basic" in caps
         assert "subgroup_arithmetic" in caps
         assert "shader_atomic_float" in caps
-        assert caps["subgroup_size"] in [16, 32, 64]
+        assert caps["subgroup_size"] in [8, 16, 32, 64]
