@@ -39,7 +39,10 @@ void softmax(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     GroupMemoryBarrierWithGroupSync();
 
     if (tid < wave_size) {
-        float sub_m = (tid < num_subgroups) ? s_wave_max[tid] : -3.402823466e+38;
+        float sub_m = -3.402823466e+38;
+        for (uint s = tid; s < num_subgroups; s += wave_size) {
+            sub_m = max(sub_m, s_wave_max[s]);
+        }
         float final_m = WaveActiveMax(sub_m);
         if (tid == 0u) {
             s_row_max = final_m;
@@ -60,7 +63,10 @@ void softmax(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     GroupMemoryBarrierWithGroupSync();
 
     if (tid < wave_size) {
-        float sub_s = (tid < num_subgroups) ? s_wave_sum[tid] : 0.0;
+        float sub_s = 0.0;
+        for (uint s = tid; s < num_subgroups; s += wave_size) {
+            sub_s += s_wave_sum[s];
+        }
         float final_s = WaveActiveSum(sub_s);
         if (tid == 0u) {
             s_row_sum = final_s;
@@ -117,7 +123,10 @@ void softmax_backward(uint3 gid : SV_GroupID, uint3 lid : SV_GroupThreadID) {
     GroupMemoryBarrierWithGroupSync();
 
     if (tid < wave_size) {
-        float sub_d = (tid < num_subgroups) ? s_wave_sum[tid] : 0.0;
+        float sub_d = 0.0;
+        for (uint s = tid; s < num_subgroups; s += wave_size) {
+            sub_d += s_wave_sum[s];
+        }
         float final_d = WaveActiveSum(sub_d);
         if (tid == 0u) {
             s_row_sum = final_d;
