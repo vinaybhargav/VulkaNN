@@ -2,6 +2,8 @@
 Learning Rate Schedulers (vulkann.optim.lr_scheduler)
 """
 
+from __future__ import annotations
+
 import math
 from typing import List, Dict, Any, TYPE_CHECKING
 
