@@ -18,15 +18,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 if [[ -n "${PYTHON:-}" ]]; then
-    PY="$PYTHON"
-elif [[ -x ".venv/bin/python3" ]]; then
-    PY=".venv/bin/python3"
+    PY="$(command -v "$PYTHON" || echo "$PYTHON")"
+elif [[ -x "$ROOT/.venv/bin/python3" ]]; then
+    PY="$ROOT/.venv/bin/python3"
 else
-    PY="python3"
+    PY="$(command -v python3)"
+fi
+
+CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DVULKANN_WERROR=ON -DPython_EXECUTABLE="$PY")
+if PYBIND11_DIR="$("$PY" -m pybind11 --cmakedir 2>/dev/null)" && [[ -n "$PYBIND11_DIR" ]]; then
+    CMAKE_ARGS+=(-Dpybind11_DIR="$PYBIND11_DIR")
 fi
 
 echo "==> C++ backend (warnings are errors)"
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVULKANN_WERROR=ON -DPython_EXECUTABLE="$PY" >/dev/null
+unset Python_ROOT_DIR Python2_ROOT_DIR Python3_ROOT_DIR
+cmake -S . -B build "${CMAKE_ARGS[@]}" >/dev/null
 cmake --build build -j"$(nproc 2>/dev/null || echo 4)"
 
 echo "==> Codec CLI"
