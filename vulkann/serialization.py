@@ -2,6 +2,8 @@
 Safetensors and Checkpoint Serialization (vulkann.serialization)
 """
 
+from __future__ import annotations
+
 import json
 import struct
 import os
@@ -9,7 +11,7 @@ from typing import Dict, Any, Union, Optional
 import numpy as np
 
 import vulkann
-from .tensor import Tensor, resolve_device
+from .tensor import Tensor, Device, resolve_device
 
 # Supported dtypes in safetensors
 _DTYPE_TO_SAFETENSORS = {
@@ -75,7 +77,7 @@ def save_safetensors(
 
 
 def load_safetensors(
-    filepath: Union[str, os.PathLike], device: Optional[Union[str, vulkann.device]] = None
+    filepath: Union[str, os.PathLike], device: Optional[Union[str, Device]] = None
 ) -> Dict[str, Tensor]:
     """
     Loads tensors from a safetensors binary file.
