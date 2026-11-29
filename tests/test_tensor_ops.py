@@ -1,6 +1,6 @@
 import pytest
 import numpy as np
-import vultorch as torch
+import vulkann as torch
 
 
 def test_basic_arithmetic():

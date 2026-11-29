@@ -1,7 +1,7 @@
-# VulTorch: High-Performance Pure Vulkan Deep Learning Framework
+# VulkaNN: High-Performance Pure Vulkan Deep Learning Framework
 
 <p align="center">
-  <img src="assets/vultorch_logo.png" alt="VulTorch Logo" width="220" />
+  <img src="assets/vulkann_logo.png" alt="VulkaNN Logo" width="220" />
 </p>
 
 <p align="center">
@@ -20,16 +20,16 @@
 
 ---
 
-## 🚀 Why VulTorch?
+## 🚀 Why VulkaNN?
 
-Modern deep learning frameworks have locked developers into vendor-specific hardware stacks (CUDA, cuDNN, ROCm). **VulTorch** is built from first principles on pure **Khronos Vulkan 1.2+** and **Slang** compute shaders:
+Modern deep learning frameworks have locked developers into vendor-specific hardware stacks (CUDA, cuDNN, ROCm). **VulkaNN** is built from first principles on pure **Khronos Vulkan 1.2+** and **Slang** compute shaders:
 
 - **100% Multi-Vendor Parity:** Runs seamlessly on NVIDIA, AMD, Intel (Arc & Iris Xe integrated), Apple Silicon (MoltenVK), Qualcomm Adreno, ARM Mali, and Raspberry Pi 5.
 - **Zero CUDA / Zero ROCm:** Never requires proprietary driver toolchains or CUDA runtimes.
 - **Zero `.numpy()` in Compute Kernels:** Pure GPU tensor math, forward/backward autograd, optimizer updates, and loss evaluations execute directly on GPU buffers.
 - **PyTorch 1:1 API Parity:** Drop-in replacement for PyTorch tensors, autograd, `nn.Module`, optimizers, learning rate schedulers, mixed precision, and initialization.
 - **Heterogeneous Multi-GPU:** Combine integrated GPUs (e.g. Intel Iris Xe) and discrete GPUs (e.g. NVIDIA RTX) in a single balanced training loop with dynamic latency-aware work distribution.
-- **Static Graph Capture & Replay:** Near-zero CPU overhead via `@vultorch.compile` (`VulkanGraph`).
+- **Static Graph Capture & Replay:** Near-zero CPU overhead via `@vulkann.compile` (`VulkanGraph`).
 - **Modern Transformer & State-Space Models:** Built-in FlashAttention-2, Mamba (Selective State Space), Snake/SnakeBeta, SwiGLU, Rotary Embeddings, and Transformer encoders.
 - **Zero-Dependency Safetensors:** Direct fast I/O without Hugging Face `safetensors` or PyTorch dependencies.
 
@@ -41,11 +41,11 @@ Modern deep learning frameworks have locked developers into vendor-specific hard
 - **Slang Compute Kernels:** All GPU operations written in Khronos Slang (`shaders/*.slang`), compiled to SPIR-V via `slangc`.
 - **Subgroup Wave Intrinsics:** Workgroup reductions and softmax use `WaveActiveSum` and `WaveActiveMax` with explicit subgroup control (`VK_EXT_subgroup_size_control`, enforcing 32-lane execution) avoiding workgroup barrier stalls.
 - **Hardware Float Atomics:** Fast non-conflicting gradient scatter/embedding updates using `VK_EXT_shader_atomic_float`.
-- **Persistent Pipeline Cache:** Two-tier `VkPipelineCache` (in-memory + disk cache at `~/.cache/vultorch/`) eliminating runtime shader re-compilation hitching.
+- **Persistent Pipeline Cache:** Two-tier `VkPipelineCache` (in-memory + disk cache at `~/.cache/vulkann/`) eliminating runtime shader re-compilation hitching.
 - **Hardware Matrix Acceleration:** Tensor cores and matrix engines accelerated via `VK_KHR_cooperative_matrix` with fallback to tiled GEMM.
 - **Multi-Dtype Support:** Native compute in `float32`, `float16` (`half`), `bfloat16`, `int64`, `int32`, `int8`, `uint8`, and `bool`.
 
-### 2. Comprehensive Deep Learning Modules (`vultorch.nn`)
+### 2. Comprehensive Deep Learning Modules (`vulkann.nn`)
 - **Foundational Layers:** `Linear`, `Conv1d`, `Conv2d`, `Embedding`, `Dropout`, `Identity`.
 - **Recurrent & Sequence Models:** `LSTM`, `GRU`, `RNN`, `MultiheadAttention`, `TransformerEncoder`, `TransformerEncoderLayer`.
 - **State-of-the-Art Architectures:**
@@ -56,20 +56,20 @@ Modern deep learning frameworks have locked developers into vendor-specific hard
   - `FlashAttention-2`: Memory-efficient tiled multi-head attention avoiding $O(N^2)$ VRAM materialization.
 - **Normalization & Activations:** `LayerNorm`, `BatchNorm1d`, `BatchNorm2d`, `RMSNorm`, `ReLU`, `GELU`, `SiLU`, `Sigmoid`, `Tanh`, `LeakyReLU`, `Softmax`, `LogSoftmax`.
 - **Loss Functions:** `CrossEntropyLoss`, `MSELoss`, `L1Loss`, `SmoothL1Loss`, `BCEWithLogitsLoss`, `NLLLoss`.
-- **Weight Initializers (`vultorch.nn.init`):** `xavier_uniform_`, `xavier_normal_`, `kaiming_uniform_`, `kaiming_normal_`, `uniform_`, `normal_`, `constant_`, `zeros_`, `ones_`, `eye_`, `orthogonal_`.
-- **Gradient Utilities:** `vultorch.nn.utils.clip_grad_norm_`, `clip_grad_value_`.
+- **Weight Initializers (`vulkann.nn.init`):** `xavier_uniform_`, `xavier_normal_`, `kaiming_uniform_`, `kaiming_normal_`, `uniform_`, `normal_`, `constant_`, `zeros_`, `ones_`, `eye_`, `orthogonal_`.
+- **Gradient Utilities:** `vulkann.nn.utils.clip_grad_norm_`, `clip_grad_value_`.
 
 ### 3. Autograd Engine & Differentiability
 - **Tape-Based Reverse-Mode Autograd:** Dynamic computation graph tracking operations on tensors with `requires_grad=True`.
-- **Custom Autograd Functions:** Define user operations via `vultorch.autograd.Function` with static `forward(ctx, ...)` and `backward(ctx, ...)`.
-- **Activation Checkpointing:** Trade compute for memory using `vultorch.utils.checkpoint.checkpoint(fn, *args)`.
-- **Analytical Gradient Verification:** Comprehensive `vultorch.autograd.gradcheck` comparing analytical gradients against finite differences.
+- **Custom Autograd Functions:** Define user operations via `vulkann.autograd.Function` with static `forward(ctx, ...)` and `backward(ctx, ...)`.
+- **Activation Checkpointing:** Trade compute for memory using `vulkann.utils.checkpoint.checkpoint(fn, *args)`.
+- **Analytical Gradient Verification:** Comprehensive `vulkann.autograd.gradcheck` comparing analytical gradients against finite differences.
 - **Slang Automatic Differentiation:** Research integration with Slang `[Differentiable]` shaders.
 
-### 4. Graph Capture & JIT Compilation (`@vultorch.compile`)
+### 4. Graph Capture & JIT Compilation (`@vulkann.compile`)
 - Capture static execution graphs into **`VulkanGraph`** to eliminate per-iteration Python overhead, dynamic command pool allocations, and host-device synchronization latency:
 ```python
-import vultorch as torch
+import vulkann as torch
 
 model = MyModel().to("vk:0")
 opt_model = torch.compile(model)  # Captures command buffers for replay
@@ -85,16 +85,16 @@ for x in batches:
 - **Zero-Copy Parameter Broadcast & Async All-Reduce:** Non-blocking parameter replication and gradient reduction.
 
 ### 6. Mixed Precision & Quantization
-- **Automatic Mixed Precision (AMP):** Context-managed `vultorch.amp.autocast("vulkan", dtype=torch.float16)` combined with `vultorch.amp.GradScaler` to prevent underflow.
-- **Post-Training Quantization (`vultorch.quantize`):**
+- **Automatic Mixed Precision (AMP):** Context-managed `vulkann.amp.autocast("vulkan", dtype=torch.float16)` combined with `vulkann.amp.GradScaler` to prevent underflow.
+- **Post-Training Quantization (`vulkann.quantize`):**
   - In-place Int8 symmetric per-channel weight quantization (`quantize_dynamic_int8`).
   - In-place Int4 packed weight quantization (`quantize_dynamic_int4`) for 75% memory footprint reduction on resource-constrained devices.
 
 ### 7. Ecosystem & Standard Math Parity
-- **Einstein Summation:** High-performance `vultorch.einsum(equation, *operands)`.
-- **Linear Algebra (`vultorch.linalg`):** Matrix norm, vector norm, trace, determinant, inverse, solve, dot, inner, outer products.
-- **Fast Fourier Transforms (`vultorch.fft`):** 1D/2D real and complex FFTs (`fft`, `ifft`, `rfft`, `irfft`, `fft2`, `ifft2`).
-- **Optimization & Schedulers (`vultorch.optim`):**
+- **Einstein Summation:** High-performance `vulkann.einsum(equation, *operands)`.
+- **Linear Algebra (`vulkann.linalg`):** Matrix norm, vector norm, trace, determinant, inverse, solve, dot, inner, outer products.
+- **Fast Fourier Transforms (`vulkann.fft`):** 1D/2D real and complex FFTs (`fft`, `ifft`, `rfft`, `irfft`, `fft2`, `ifft2`).
+- **Optimization & Schedulers (`vulkann.optim`):**
   - Optimizers: `Adam`, `AdamW`, `SGD` (with momentum & Nesterov), `RMSprop`, `Adagrad`.
   - Schedulers: `StepLR`, `MultiStepLR`, `ExponentialLR`, `CosineAnnealingLR`, `LinearLR`, `ConstantLR`.
 - **Zero-Dependency Safetensors:** Fast binary weight serialization via `torch.save_safetensors` and `torch.load_safetensors`.
@@ -106,7 +106,7 @@ for x in batches:
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
 │                        User Deep Learning Code                         │
-│       import vultorch as torch  /  import vultorch.nn as nn            │
+│       import vulkann as torch  /  import vulkann.nn as nn            │
 ├───────────────────────────────────┬────────────────────────────────────┤
 │   High-Level Neural Architectures │   Ecosystem & Training Utilities   │
 │   • FlashAttention-2, RoPE        │   • AMP Autocast & GradScaler      │
@@ -117,13 +117,13 @@ for x in batches:
 ├───────────────────────────────────┴────────────────────────────────────┤
 │                    Autograd & Graph Execution Engine                   │
 │   • Tape-based Autograd with custom autograd.Function & Checkpointing  │
-│   • Static Graph Compilation: @vultorch.compile (VulkanGraph Replay)   │
+│   • Static Graph Compilation: @vulkann.compile (VulkanGraph Replay)   │
 │   • Dynamic Heterogeneous Multi-GPU DataParallel (EMA Latency-Balanced)│
 ├────────────────────────────────────────────────────────────────────────┤
-│                       C++ Core Engine (vultorch_core)                  │
+│                       C++ Core Engine (vulkann_core)                  │
 │   • Zero-copy Strided Tensor Views & Storage Slicing                   │
 │   • Asynchronous Command Submission & Staging Memory Manager           │
-│   • Persistent Two-Tier Disk VkPipelineCache (~/.cache/vultorch/)      │
+│   • Persistent Two-Tier Disk VkPipelineCache (~/.cache/vulkann/)      │
 │   • Extensions: VK_EXT_subgroup_size_control, atomic_float, coopmat    │
 ├────────────────────────────────────────────────────────────────────────┤
 │                     Khronos Slang Compute Shaders                      │
@@ -142,12 +142,12 @@ for x in batches:
 
 ### 1. Drop-In Replacement for PyTorch
 
-VulTorch is designed to mirror PyTorch semantics:
+VulkaNN is designed to mirror PyTorch semantics:
 
 ```python
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 # Detect Vulkan GPU or fallback to CPU
 device = "vk:0" if torch.vulkan.is_available() else "cpu"
@@ -191,7 +191,7 @@ print(f"Step Loss: {loss.item():.4f}")
 
 ## 📖 Examples & Cookbook
 
-VulTorch ships with canonical, runnable examples in the [`examples/`](examples/) directory:
+VulkaNN ships with canonical, runnable examples in the [`examples/`](examples/) directory:
 
 | Script | Title | Description |
 | :--- | :--- | :--- |
@@ -205,9 +205,9 @@ VulTorch ships with canonical, runnable examples in the [`examples/`](examples/)
 ### Highlight: Modern Transformer with FlashAttention & AMP
 
 ```python
-import vultorch as torch
-import vultorch.nn as nn
-from vultorch.amp import GradScaler, autocast
+import vulkann as torch
+import vulkann.nn as nn
+from vulkann.amp import GradScaler, autocast
 
 
 class ModernTransformerBlock(nn.Module):
@@ -248,8 +248,8 @@ scaler.update()
 Train seamlessly across an integrated Intel GPU and a discrete NVIDIA/AMD GPU simultaneously:
 
 ```python
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 model = BigNet()
 # Automatically probes devices and balances batch shards via closed-loop latency feedback
@@ -274,7 +274,7 @@ for x_batch, y_batch in dataloader:
 Save and load models at line speed without third-party libraries:
 
 ```python
-import vultorch as torch
+import vulkann as torch
 
 # Save weights to disk
 torch.save_safetensors(model.state_dict(), "model.safetensors")
@@ -310,7 +310,7 @@ PYTHONPATH=. pytest
 ```
 
 ### Zero-Warning & Correctness Gate
-VulTorch enforces a strict **zero-warning** policy across all C++, Slang, and Python code:
+VulkaNN enforces a strict **zero-warning** policy across all C++, Slang, and Python code:
 
 ```bash
 scripts/check.sh
@@ -324,7 +324,7 @@ scripts/check.sh
 
 ## 🤖 Agent & Developer Resources
 
-VulTorch includes native discoverability files for AI coding agents, autonomous workflows, and LLMs:
+VulkaNN includes native discoverability files for AI coding agents, autonomous workflows, and LLMs:
 
 - **[`AGENTS.md`](AGENTS.md):** Architectural patterns, constraints (no CUDA, no `.numpy()` in compute kernels, Allman C++ style), and standard idioms.
 - **[`llms.txt`](llms.txt):** Structured project overview, core APIs, and cookbook links for LLM context injection.
@@ -335,5 +335,5 @@ VulTorch includes native discoverability files for AI coding agents, autonomous 
 ## 📜 License
 **GNU Lesser General Public License v3.0 (`LGPL-3.0-only`)** — see [LICENSE](LICENSE) and [LICENSE.GPLv3](LICENSE.GPLv3).
 
-- **Free to use in research, commercial, and proprietary applications:** You can `import vultorch` in closed-source applications, cloud services, and training pipelines without having to open-source your models or application code.
-- **Anti-plagiarism copyleft on VulTorch internals:** Any modification to VulTorch's Slang shaders, C++ backend, or Python source, or any derivative library incorporating VulTorch code, must be released under LGPLv3 (or GPLv3) with full source code and attribution.
+- **Free to use in research, commercial, and proprietary applications:** You can `import vulkann` in closed-source applications, cloud services, and training pipelines without having to open-source your models or application code.
+- **Anti-plagiarism copyleft on VulkaNN internals:** Any modification to VulkaNN's Slang shaders, C++ backend, or Python source, or any derivative library incorporating VulkaNN code, must be released under LGPLv3 (or GPLv3) with full source code and attribution.

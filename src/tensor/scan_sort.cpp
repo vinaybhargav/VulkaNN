@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::scan_op(int64_t dim, uint32_t mode) const
@@ -158,4 +158,4 @@ NativeTensor::sort_topk(int64_t dim, int64_t k, bool descending) const
     return {out_v, out_i};
 }
 
-} // namespace vultorch
+} // namespace vulkann

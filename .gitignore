@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+dist/
 .venv/
 venv/
 *.so
@@ -22,14 +23,14 @@ CMakeFiles/
 # Compiled at build time from shaders/*.comp (see CMakeLists.txt). Never commit
 # them: a stale .spv is a silent performance and correctness bug.
 shaders/*.spv
-vultorch/shaders/
+vulkann/shaders/
 
 # --- Vendored dependencies (fetched, not committed) ---
 third_party/vulkan-headers/
 third_party/gsl/
 
 # --- Third-party benchmark tools (licenses differ: cmix is GPL-3) ---
-# Never distributed with Vultorch. Fetched on demand by benchmarks/fetch_tools.sh.
+# Never distributed with VulkaNN. Fetched on demand by benchmarks/fetch_tools.sh.
 benchmarks/tools/
 bin/
 models/

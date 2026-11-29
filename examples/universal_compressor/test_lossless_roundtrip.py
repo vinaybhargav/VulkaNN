@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Byte-by-Byte Lossless Roundtrip Verification for VulTorch Neural Compressor
+Byte-by-Byte Lossless Roundtrip Verification for VulkaNN Neural Compressor
 """
 
 import time
 import hashlib
 import struct
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 try:
     from .neural_text_compressor import (
@@ -28,7 +28,7 @@ except ImportError:
 
 def verify_lossless_roundtrip(data: bytes, device: str = "vk:0", devices=None):
     print("=" * 70)
-    print("🔍 VulTorch Neural Compressor: Byte-for-Byte Lossless Verification")
+    print("🔍 VulkaNN Neural Compressor: Byte-for-Byte Lossless Verification")
     print("=" * 70)
     orig_len = len(data)
     orig_sha256 = hashlib.sha256(data).hexdigest()
@@ -123,7 +123,7 @@ if __name__ == "__main__":
             data = f.read()[:1024]
     else:
         sample_text = (
-            """VulTorch: A High-Performance Pure Vulkan Deep Learning Library.
+            """VulkaNN: A High-Performance Pure Vulkan Deep Learning Library.
 Eliminating NVIDIA CUDA lock-in by running full tensor compute, reverse-mode autodiff,
 and deep neural networks across AMD Radeon, Intel, and NVIDIA GPUs using standard Vulkan.
 Compressing and decompressing text losslessly with deep neural language models!

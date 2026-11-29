@@ -1,5 +1,5 @@
 """
-VulTorch Tensor Implementation
+VulkaNN Tensor Implementation
 Hardware-accelerated tensor abstraction backed by Vulkan SPIR-V compute.
 """
 
@@ -8,7 +8,7 @@ from typing import Union, Tuple, List, Optional, Any
 import os
 import threading
 
-from . import _vultorch_backend as backend
+from . import _vulkann_backend as backend
 from .autograd import is_grad_enabled, Node, backward
 
 _device_state = threading.local()
@@ -43,11 +43,11 @@ def _check_same_device(a: "Tensor", b: "Tensor", op_name: str = "operation"):
 
 # Shader lookup.
 #
-# Installed layout:   <site-packages>/vultorch/shaders/*.spv
-# In-place checkout:  vultorch/shaders/*.spv (copied by the CMake dev target),
+# Installed layout:   <site-packages>/vulkann/shaders/*.spv
+# In-place checkout:  vulkann/shaders/*.spv (copied by the CMake dev target),
 #                     falling back to <repo>/shaders for an unbuilt tree.
 def _resolve_shader_directory() -> str:
-    override = os.environ.get("VULTORCH_SHADER_DIR")
+    override = os.environ.get("VULKANN_SHADER_DIR")
     if override:
         return override
 
@@ -146,12 +146,12 @@ def _canonical_dtype_name(name: str) -> str:
         "u8": "uint8",
     }
     if s not in aliases:
-        raise ValueError(f"Unsupported VulTorch dtype: '{name}'")
+        raise ValueError(f"Unsupported VulkaNN dtype: '{name}'")
     return aliases[s]
 
 
 class DType:
-    """Descriptor for VulTorch tensor element data types."""
+    """Descriptor for VulkaNN tensor element data types."""
 
     __slots__ = ("name", "itemsize", "is_floating_point", "numpy_dtype")
 
@@ -162,7 +162,7 @@ class DType:
         self.numpy_dtype = numpy_dtype
 
     def __repr__(self) -> str:
-        return f"vultorch.{self.name}"
+        return f"vulkann.{self.name}"
 
     def __str__(self) -> str:
         return self.name
@@ -260,6 +260,8 @@ class Tensor:
         self.grad: Optional["Tensor"] = None
         self.grad_fn: Optional[Node] = None
         self.is_leaf = True
+        self._shape: Optional[Tuple[int, ...]] = None
+        self._strides: Optional[Tuple[int, ...]] = None
 
         target_dt = parse_dtype(dtype) if dtype is not None else None
 
@@ -329,19 +331,29 @@ class Tensor:
         out.grad_fn = None
         out.is_leaf = True
         out._native = native
+        out._shape = None
+        out._strides = None
         return out
 
     @property
     def shape(self) -> Tuple[int, ...]:
-        return tuple(self._native.shape)
+        s = self._shape
+        if s is None:
+            s = tuple(self._native.shape)
+            self._shape = s
+        return s
 
     @property
     def strides(self) -> Tuple[int, ...]:
-        return tuple(self._native.strides)
+        s = self._strides
+        if s is None:
+            s = tuple(self._native.strides)
+            self._strides = s
+        return s
 
     @property
     def ndim(self) -> int:
-        return len(self._native.shape)
+        return len(self.shape)
 
     @property
     def numel(self) -> int:
@@ -480,16 +492,16 @@ class Tensor:
         return self
 
     def uniform_(self, low: float = 0.0, high: float = 1.0) -> "Tensor":
-        import vultorch
+        import vulkann
 
-        seed, offset = vultorch._next_philox_state()
+        seed, offset = vulkann._next_philox_state()
         self._native.random_philox_(0, float(low), float(high), seed, offset, None)
         return self
 
     def normal_(self, mean: float = 0.0, std: float = 1.0) -> "Tensor":
-        import vultorch
+        import vulkann
 
-        seed, offset = vultorch._next_philox_state()
+        seed, offset = vulkann._next_philox_state()
         self._native.random_philox_(1, float(mean), float(std), seed, offset, None)
         return self
 
@@ -955,15 +967,15 @@ class Tensor:
     def nan_to_num(
         self, nan: float = 0.0, posinf: Optional[float] = None, neginf: Optional[float] = None
     ) -> "Tensor":
-        import vultorch
+        import vulkann
 
         hi = 3.4028235e38 if posinf is None else float(posinf)
         lo = -3.4028235e38 if neginf is None else float(neginf)
-        out = vultorch.where(self.isnan(), float(nan), self)
+        out = vulkann.where(self.isnan(), float(nan), self)
         pos_inf_mask = self.isinf() & (self > 0.0)
         neg_inf_mask = self.isinf() & (self < 0.0)
-        out = vultorch.where(pos_inf_mask, hi, out)
-        out = vultorch.where(neg_inf_mask, lo, out)
+        out = vulkann.where(pos_inf_mask, hi, out)
+        out = vulkann.where(neg_inf_mask, lo, out)
         return out
 
     def cast(self, dtype) -> "Tensor":
@@ -998,13 +1010,13 @@ class Tensor:
         out = Tensor(native_out, device=self.device, requires_grad=req_grad)
         if req_grad:
             out.is_leaf = False
-            import vultorch
+            import vulkann
 
             mask_a = self >= other_t
 
             def _max_bwd(g: "Tensor"):
-                ga = vultorch.where(mask_a, g, 0.0) if self.requires_grad else None
-                gb = vultorch.where(mask_a, 0.0, g) if other_t.requires_grad else None
+                ga = vulkann.where(mask_a, g, 0.0) if self.requires_grad else None
+                gb = vulkann.where(mask_a, 0.0, g) if other_t.requires_grad else None
                 return ga, gb
 
             out.grad_fn = Node("MaximumBackward", _max_bwd, [self, other_t])
@@ -1023,13 +1035,13 @@ class Tensor:
         out = Tensor(native_out, device=self.device, requires_grad=req_grad)
         if req_grad:
             out.is_leaf = False
-            import vultorch
+            import vulkann
 
             mask_a = self <= other_t
 
             def _min_bwd(g: "Tensor"):
-                ga = vultorch.where(mask_a, g, 0.0) if self.requires_grad else None
-                gb = vultorch.where(mask_a, 0.0, g) if other_t.requires_grad else None
+                ga = vulkann.where(mask_a, g, 0.0) if self.requires_grad else None
+                gb = vulkann.where(mask_a, 0.0, g) if other_t.requires_grad else None
                 return ga, gb
 
             out.grad_fn = Node("MinimumBackward", _min_bwd, [self, other_t])
@@ -1454,7 +1466,7 @@ class Tensor:
         storage_offset: Optional[int] = None,
     ) -> "Tensor":
         off = self._native.storage_offset if storage_offset is None else int(storage_offset)
-        native = self._native.as_strided([int(d) for d in size], [int(s) for s in stride], off)
+        native = self._native.as_strided(size, stride, off)
         req_grad = self.requires_grad and is_grad_enabled()
         out = Tensor._from_native(native, self.device, req_grad)
         if req_grad:
@@ -1846,7 +1858,7 @@ class Tensor:
 
     def __getitem__(self, idx) -> "Tensor":
         if isinstance(idx, slice) and (idx.step is None or idx.step > 0):
-            nshape = self._native.shape
+            nshape = self.shape
             if len(nshape) >= 1:
                 start, stop, step = idx.indices(nshape[0])
                 if stop > start:
@@ -1932,9 +1944,9 @@ class Tensor:
     # ------------------------------------------------------------------------
 
     def where(self, condition: "Tensor", other) -> "Tensor":
-        import vultorch
+        import vulkann
 
-        return vultorch.where(condition, self, other)
+        return vulkann.where(condition, self, other)
 
     def masked_fill(self, mask: "Tensor", value: float) -> "Tensor":
         if self.device != mask.device:

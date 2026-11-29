@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-import vultorch as torch
-from vultorch.testing import gradcheck
+import vulkann as torch
+from vulkann.testing import gradcheck
 
 GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
 DEVICES = ["cpu"] + GPU_DEVICES
@@ -80,7 +80,7 @@ def test_gradcheck_reductions(dev, dim):
 @pytest.mark.parametrize("dev", DEVICES)
 def test_bias_gradient_shape(dev):
     """sum(dim=0) over a 2-D tensor is the classic bias-gradient case."""
-    import vultorch.nn as nn
+    import vulkann.nn as nn
 
     layer = nn.Linear(8, 4, device=dev)
     x = torch.tensor(_rand((16, 8), 8), device=dev)

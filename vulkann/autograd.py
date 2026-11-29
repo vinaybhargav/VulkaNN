@@ -1,5 +1,5 @@
 """
-VulTorch Autograd Engine
+VulkaNN Autograd Engine
 Dynamic reverse-mode automatic differentiation DAG, custom Function,
 higher-order grad(), and in-place version counter verification.
 """
@@ -190,7 +190,7 @@ def _run_backward(
     allow_unused: bool = False,
     accumulate_untargeted_leaves: bool = False,
 ):
-    import vultorch
+    import vulkann
 
     with _set_grad_enabled(create_graph):
         grads = {}
@@ -205,7 +205,7 @@ def _run_backward(
             if g is None:
                 if root.numel != 1:
                     raise RuntimeError("grad can be implicitly created only for scalar outputs")
-                g = vultorch.ones_like(root)
+                g = vulkann.ones_like(root)
             if root in grads:
                 grads[root] = grads[root] + g
             else:
@@ -245,7 +245,7 @@ def _run_backward(
                 g_outs = [
                     grads[o]
                     if o in grads
-                    else (vultorch.zeros_like(o) if o.requires_grad else None)
+                    else (vulkann.zeros_like(o) if o.requires_grad else None)
                     for o in node.outputs
                 ]
                 input_grads = node.backward_fn(*g_outs)

@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::layernorm(std::shared_ptr<NativeTensor> gamma,
@@ -930,4 +930,4 @@ NativeTensor::groupnorm_backward(std::shared_ptr<NativeTensor> grad_out,
     return {dx, dgamma, dbeta};
 }
 
-} // namespace vultorch
+} // namespace vulkann

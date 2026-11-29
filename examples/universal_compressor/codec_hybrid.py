@@ -1,5 +1,5 @@
 """
-Hybrid BWT + MTF + RLE + 1.25M Q8 E8-Gosset Universal Codec for VulTorch.
+Hybrid BWT + MTF + RLE + 1.25M Q8 E8-Gosset Universal Codec for VulkaNN.
 
 Pipeline:
   Encode: Raw Bytes -> BWT -> MTF -> RLE -> Q8 Transformer (Context 512, vk:0) -> Range Encode -> .vth8
@@ -14,7 +14,7 @@ import time
 import struct
 import argparse
 import numpy as np
-import vultorch as torch
+import vulkann as torch
 
 from examples.universal_compressor.model_qat import UniversalQATTransformer
 from examples.universal_compressor.transforms import forward_transforms, inverse_transforms

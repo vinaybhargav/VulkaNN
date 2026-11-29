@@ -1,11 +1,12 @@
 #include "vk_pipeline.hpp"
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 
-namespace vultorch
+namespace vulkann
 {
 
 namespace
@@ -17,11 +18,11 @@ std::string get_pipeline_cache_path(uint32_t device_id)
     std::filesystem::path dir;
     if (home && *home)
     {
-        dir = std::filesystem::path(home) / ".cache" / "vultorch";
+        dir = std::filesystem::path(home) / ".cache" / "vulkann";
     }
     else
     {
-        dir = std::filesystem::temp_directory_path() / "vultorch_cache";
+        dir = std::filesystem::temp_directory_path() / "vulkann_cache";
     }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -240,6 +241,10 @@ PipelineRecord &VulkanPipelineManager::get_or_create_pipeline(uint32_t device_id
 
     VkDescriptorSetLayoutCreateInfo layout_info{};
     layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    if (dev->has_push_descriptor && dev->cmd_push_descriptor_set != nullptr)
+    {
+        layout_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+    }
     layout_info.bindingCount = static_cast<uint32_t>(bindings.size());
     layout_info.pBindings = bindings.data();
 
@@ -310,26 +315,29 @@ PipelineRecord &VulkanPipelineManager::get_or_create_pipeline(uint32_t device_id
     // Periodically flush pipeline cache state
     save_pipeline_cache(device_id, dev->device, pcache);
 
-    // 5. Create Descriptor Pool
-    // One set per dispatch, and a set is only freed once its batch has retired,
-    // so the pool has to cover several full batches in flight.
-    constexpr uint32_t kSetsPerPool = 2048;
-
-    VkDescriptorPoolSize pool_size{};
-    pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    pool_size.descriptorCount = num_storage_buffers * kSetsPerPool;
-
-    VkDescriptorPoolCreateInfo pool_info{};
-    pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    pool_info.maxSets = kSetsPerPool;
-    pool_info.poolSizeCount = 1;
-    pool_info.pPoolSizes = &pool_size;
-
-    res = vkCreateDescriptorPool(dev->device, &pool_info, nullptr, &rec.desc_pool);
-    if (res != VK_SUCCESS)
+    // 5. Create Descriptor Pool (only needed when VK_KHR_push_descriptor is unavailable)
+    if (!dev->has_push_descriptor || dev->cmd_push_descriptor_set == nullptr)
     {
-        throw std::runtime_error("vkCreateDescriptorPool failed for " + shader_name);
+        // One set per dispatch, and a set is only freed once its batch has retired,
+        // so the pool has to cover several full batches in flight.
+        constexpr uint32_t kSetsPerPool = 2048;
+
+        VkDescriptorPoolSize pool_size{};
+        pool_size.type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        pool_size.descriptorCount = num_storage_buffers * kSetsPerPool;
+
+        VkDescriptorPoolCreateInfo pool_info{};
+        pool_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        pool_info.maxSets = kSetsPerPool;
+        pool_info.poolSizeCount = 1;
+        pool_info.pPoolSizes = &pool_size;
+
+        res = vkCreateDescriptorPool(dev->device, &pool_info, nullptr, &rec.desc_pool);
+        if (res != VK_SUCCESS)
+        {
+            throw std::runtime_error("vkCreateDescriptorPool failed for " + shader_name);
+        }
     }
 
     dev_cache[shader_name] = rec;
@@ -375,16 +383,33 @@ void VulkanPipelineManager::dispatch(uint32_t device_id, const std::string &shad
     PipelineRecord &rec = get_or_create_pipeline(
         device_id, shader_name, static_cast<uint32_t>(buffers.size()), push_constants_size);
 
+    const bool use_push = dev->has_push_descriptor && dev->cmd_push_descriptor_set != nullptr;
+
     // Everything that touches the descriptor pool runs inside the device's
     // submission lock, so concurrent threads using one device cannot race on
     // vkAllocateDescriptorSets / vkUpdateDescriptorSets.
     dev->record_dispatch(
         [&](VkCommandBuffer cmd)
         {
-            const VkDescriptorSet desc_set = allocate_descriptor_set(dev, rec, shader_name);
+            constexpr size_t kStackBuffers = 16;
+            std::array<VkDescriptorBufferInfo, kStackBuffers> stack_infos{};
+            std::array<VkWriteDescriptorSet, kStackBuffers> stack_writes{};
+            std::vector<VkDescriptorBufferInfo> heap_infos;
+            std::vector<VkWriteDescriptorSet> heap_writes;
 
-            std::vector<VkDescriptorBufferInfo> buffer_infos(buffers.size());
-            std::vector<VkWriteDescriptorSet> writes(buffers.size());
+            VkDescriptorBufferInfo *buffer_infos = stack_infos.data();
+            VkWriteDescriptorSet *writes = stack_writes.data();
+            if (buffers.size() > kStackBuffers)
+            {
+                heap_infos.resize(buffers.size());
+                heap_writes.resize(buffers.size());
+                buffer_infos = heap_infos.data();
+                writes = heap_writes.data();
+            }
+
+            const VkDescriptorSet desc_set =
+                use_push ? VK_NULL_HANDLE : allocate_descriptor_set(dev, rec, shader_name);
+
             for (size_t i = 0; i < buffers.size(); ++i)
             {
                 buffer_infos[i].buffer = buffers[i]->buffer;
@@ -392,6 +417,7 @@ void VulkanPipelineManager::dispatch(uint32_t device_id, const std::string &shad
                 buffer_infos[i].range =
                     buffers[i]->from_arena ? buffers[i]->arena_block_size : VK_WHOLE_SIZE;
 
+                writes[i] = {};
                 writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[i].dstSet = desc_set;
                 writes[i].dstBinding = static_cast<uint32_t>(i);
@@ -400,12 +426,21 @@ void VulkanPipelineManager::dispatch(uint32_t device_id, const std::string &shad
                 writes[i].descriptorCount = 1;
                 writes[i].pBufferInfo = &buffer_infos[i];
             }
-            vkUpdateDescriptorSets(dev->device, static_cast<uint32_t>(writes.size()), writes.data(),
-                                   0, nullptr);
 
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rec.compute_pipeline);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rec.pipeline_layout, 0, 1,
-                                    &desc_set, 0, nullptr);
+            if (use_push)
+            {
+                dev->cmd_push_descriptor_set(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                             rec.pipeline_layout, 0,
+                                             static_cast<uint32_t>(buffers.size()), writes);
+            }
+            else
+            {
+                vkUpdateDescriptorSets(dev->device, static_cast<uint32_t>(buffers.size()), writes,
+                                       0, nullptr);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rec.pipeline_layout, 0,
+                                        1, &desc_set, 0, nullptr);
+            }
 
             if (push_constants != nullptr && push_constants_size > 0)
             {
@@ -419,4 +454,4 @@ void VulkanPipelineManager::dispatch(uint32_t device_id, const std::string &shad
         buffers);
 }
 
-} // namespace vultorch
+} // namespace vulkann

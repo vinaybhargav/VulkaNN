@@ -1,4 +1,4 @@
-// Universal strided dtype cast across all 7 VulTorch dtypes:
+// Universal strided dtype cast across all 7 VulkaNN dtypes:
 //   0: float32  (4B)
 //   1: float16  (2B)
 //   2: bfloat16 (2B)

@@ -4,7 +4,7 @@
 #include <iostream>
 #include <stdexcept>
 
-namespace vultorch
+namespace vulkann
 {
 
 namespace
@@ -913,4 +913,4 @@ void VulkanMemoryManager::copy_cross_device(uint32_t src_device_id,
     }
 }
 
-} // namespace vultorch
+} // namespace vulkann

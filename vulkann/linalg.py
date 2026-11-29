@@ -1,9 +1,9 @@
 """
-Linear Algebra Operations (vultorch.linalg)
+Linear Algebra Operations (vulkann.linalg)
 """
 
 from typing import Optional, Union, Tuple
-import vultorch
+import vulkann
 from .tensor import Tensor
 
 
@@ -66,7 +66,7 @@ def inv(A: Tensor) -> Tensor:
 
     A_np = A.cpu().numpy()
     inv_np = np.linalg.inv(A_np)
-    return vultorch.tensor(inv_np, device=A.device, dtype=A.dtype)
+    return vulkann.tensor(inv_np, device=A.device, dtype=A.dtype)
 
 
 def solve(A: Tensor, B: Tensor) -> Tensor:
@@ -76,7 +76,7 @@ def solve(A: Tensor, B: Tensor) -> Tensor:
     A_np = A.cpu().numpy()
     B_np = B.cpu().numpy()
     X_np = np.linalg.solve(A_np, B_np)
-    return vultorch.tensor(X_np, device=A.device, dtype=A.dtype)
+    return vulkann.tensor(X_np, device=A.device, dtype=A.dtype)
 
 
 def qr(A: Tensor) -> Tuple[Tensor, Tensor]:
@@ -85,8 +85,8 @@ def qr(A: Tensor) -> Tuple[Tensor, Tensor]:
 
     q_np, r_np = np.linalg.qr(A.cpu().numpy())
     return (
-        vultorch.tensor(q_np, device=A.device, dtype=A.dtype),
-        vultorch.tensor(r_np, device=A.device, dtype=A.dtype),
+        vulkann.tensor(q_np, device=A.device, dtype=A.dtype),
+        vulkann.tensor(r_np, device=A.device, dtype=A.dtype),
     )
 
 
@@ -96,7 +96,7 @@ def svd(A: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
 
     u, s, vh = np.linalg.svd(A.cpu().numpy())
     return (
-        vultorch.tensor(u, device=A.device, dtype=A.dtype),
-        vultorch.tensor(s, device=A.device, dtype=A.dtype),
-        vultorch.tensor(vh, device=A.device, dtype=A.dtype),
+        vulkann.tensor(u, device=A.device, dtype=A.dtype),
+        vulkann.tensor(s, device=A.device, dtype=A.dtype),
+        vulkann.tensor(vh, device=A.device, dtype=A.dtype),
     )

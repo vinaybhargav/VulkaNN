@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 // ============================================================================
@@ -776,4 +776,4 @@ bool NativeTensor::amp_unscale_and_check(const std::vector<std::shared_ptr<Nativ
     return host_flag != 0;
 }
 
-} // namespace vultorch
+} // namespace vulkann

@@ -1,7 +1,7 @@
 import pytest
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 
 @pytest.mark.skipif(

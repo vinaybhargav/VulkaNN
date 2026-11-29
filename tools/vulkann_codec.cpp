@@ -412,7 +412,7 @@ class RangeDecoder
 
 void print_usage(const char *prog)
 {
-    std::cout << "VulTorch Universal Neural Text Codec (C++ Release v1.0)\n"
+    std::cout << "VulkaNN Universal Neural Text Codec (C++ Release v1.0)\n"
               << "High-Throughput AVX2/OpenMP Neural Range Compression Engine\n\n"
               << "Usage:\n"
               << "  " << prog << " -c <model.bin> <input_file> <output.vtc>     (Compress)\n"

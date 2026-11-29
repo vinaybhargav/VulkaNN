@@ -8,8 +8,8 @@ Phase 3.1 & 3.2 Tests:
 import numpy as np
 import pytest
 
-import vultorch as torch
-import vultorch.nn.functional as F
+import vulkann as torch
+import vulkann.nn.functional as F
 
 
 DEVICES = ["cpu"] + [f"vk:{i}" for i in range(torch.vulkan.device_count())]

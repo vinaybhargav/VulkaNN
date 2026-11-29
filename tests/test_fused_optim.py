@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-import vultorch as torch
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.optim as optim
 
 DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())] + ["cpu"]
 

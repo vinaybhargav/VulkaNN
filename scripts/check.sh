@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Single quality gate for VulTorch.
+# Single quality gate for VulkaNN.
 #
 # Everything in this project must compile and run with ZERO warnings:
 #   * C++ is built with -Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor
@@ -18,15 +18,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 if [[ -n "${PYTHON:-}" ]]; then
-    PY="$PYTHON"
-elif [[ -x ".venv/bin/python3" ]]; then
-    PY=".venv/bin/python3"
+    PY="$(command -v "$PYTHON" || echo "$PYTHON")"
+elif [[ -x "$ROOT/.venv/bin/python3" ]]; then
+    PY="$ROOT/.venv/bin/python3"
 else
-    PY="python3"
+    PY="$(command -v python3)"
+fi
+
+CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DVULKANN_WERROR=ON -DPython_EXECUTABLE="$PY")
+if PYBIND11_DIR="$("$PY" -m pybind11 --cmakedir 2>/dev/null)" && [[ -n "$PYBIND11_DIR" ]]; then
+    CMAKE_ARGS+=(-Dpybind11_DIR="$PYBIND11_DIR")
 fi
 
 echo "==> C++ backend (warnings are errors)"
-cmake -S . -B build -DVULTORCH_WERROR=ON >/dev/null
+unset Python_ROOT_DIR Python2_ROOT_DIR Python3_ROOT_DIR
+cmake -S . -B build "${CMAKE_ARGS[@]}" >/dev/null
 cmake --build build -j"$(nproc 2>/dev/null || echo 4)"
 
 echo "==> Codec CLI"
@@ -36,7 +42,7 @@ make -C tools
 echo "==> Compute shaders (Slang -> SPIR-V)"
 shader_failed=0
 for f in shaders/*.slang; do
-    if ! out="$(slangc -target spirv -profile spirv_1_5 -O3 "$f" -o "/tmp/vultorch_$(basename "$f").spv" 2>&1)"; then
+    if ! out="$(slangc -target spirv -profile spirv_1_5 -O3 "$f" -o "/tmp/vulkann_$(basename "$f").spv" 2>&1)"; then
         echo "    $f"
         echo "$out" | sed 's/^/      /'
         shader_failed=1
@@ -48,7 +54,7 @@ if (( shader_failed )); then
 fi
 
 echo "==> Python syntax (warnings are errors)"
-"$PY" -W error -m compileall -q vultorch tests examples benchmarks
+"$PY" -W error -m compileall -q vulkann tests examples benchmarks
 
 echo "==> Tests (warnings are errors)"
 "$PY" -W error -m pytest -q
@@ -67,11 +73,11 @@ if [[ -n "$validation_layer" ]]; then
     echo "==> Vulkan validation layer"
     set +e
     VK_INSTANCE_LAYERS="$validation_layer" \
-        "$PY" -m pytest tests/test_execution_engine.py -q 2> /tmp/vultorch_validation.log
+        "$PY" -m pytest tests/test_execution_engine.py -q 2> /tmp/vulkann_validation.log
     set -e
-    if grep -qE "VUID-|Validation Error" /tmp/vultorch_validation.log; then
+    if grep -qE "VUID-|Validation Error" /tmp/vulkann_validation.log; then
         echo "validation layer reported errors:" >&2
-        grep -E "VUID-|Validation Error" /tmp/vultorch_validation.log | sort -u | head -40 >&2
+        grep -E "VUID-|Validation Error" /tmp/vulkann_validation.log | sort -u | head -40 >&2
         exit 1
     fi
     echo "    clean"

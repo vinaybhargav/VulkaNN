@@ -5,9 +5,9 @@ Heterogeneous Multi-GPU DataParallel with VulkanGraph Compilation & Safetensors.
 
 import tempfile
 import os
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 
 def main():
@@ -34,7 +34,7 @@ def main():
         optimizer.step()
         print(f"Step {step + 1}: Loss = {loss.item():.4f}")
 
-    # Compile a module with @vultorch.compile / torch.compile
+    # Compile a module with @vulkann.compile / torch.compile
     compiled_model = torch.compile(base_model)
     _ = compiled_model(x[:32])
 

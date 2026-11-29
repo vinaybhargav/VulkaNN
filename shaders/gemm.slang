@@ -1,7 +1,7 @@
 // Generic register-blocked SGEMM and cooperative-matrix SGEMM in Slang:
 //   C[b] = epilogue(op(A[b]) @ op(B[b]) + (has_bias ? bias : 0))
 //
-// One source file compiles every GEMM entry point used by VulTorch:
+// One source file compiles every GEMM entry point used by VulkaNN:
 //   - gemm_t32_k16_r2   (and legacy alias `matmul`)
 //   - gemm_t64_k16_r4   (and legacy alias `matmul_tiled64`)
 //   - gemm_t64_k8_r4
@@ -229,7 +229,7 @@ void gemm_t128_k8_r8(uint3 lid : SV_GroupThreadID, uint3 gid : SV_GroupID) { gem
 [shader("compute")] [numthreads(16, 16, 1)]
 void gemm_t128_k16_r8(uint3 lid : SV_GroupThreadID, uint3 gid : SV_GroupID) { gemm<128, 16, 8, Identity>(lid, gid); }
 
-// Legacy entry-point aliases kept for VULTORCH_MATMUL_KERNEL compatibility.
+// Legacy entry-point aliases kept for VULKANN_MATMUL_KERNEL compatibility.
 [shader("compute")] [numthreads(16, 16, 1)]
 void matmul(uint3 lid : SV_GroupThreadID, uint3 gid : SV_GroupID) { gemm<32, 16, 2, Identity>(lid, gid); }
 

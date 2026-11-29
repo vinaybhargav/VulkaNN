@@ -1,15 +1,15 @@
 import pytest
 import numpy as np
-import vultorch
-import vultorch.nn as nn
-from vultorch.autograd import Function, grad
-from vultorch.utils.checkpoint import checkpoint
+import vulkann
+import vulkann.nn as nn
+from vulkann.autograd import Function, grad
+from vulkann.utils.checkpoint import checkpoint
 
 
 def _devices():
     devs = ["cpu"]
-    if vultorch.vulkan.is_available():
-        for i in range(vultorch.vulkan.device_count()):
+    if vulkann.vulkan.is_available():
+        for i in range(vulkann.vulkan.device_count()):
             devs.append(f"vk:{i}")
     return devs
 
@@ -44,11 +44,11 @@ class _SplitSquareFn(Function):
 
 @pytest.mark.parametrize("device", _devices())
 def test_custom_autograd_function_single_and_multi_output(device):
-    x = vultorch.tensor([[1.2, -0.7], [0.5, 1.5]], device=device, requires_grad=True)
-    y = vultorch.tensor([[0.8, 1.3], [-1.1, 0.4]], device=device, requires_grad=True)
+    x = vulkann.tensor([[1.2, -0.7], [0.5, 1.5]], device=device, requires_grad=True)
+    y = vulkann.tensor([[0.8, 1.3], [-1.1, 0.4]], device=device, requires_grad=True)
 
-    assert vultorch.gradcheck(lambda a, b: _MulAddFn.apply(a, b, 1.5).sum(), x, y, device=device)
-    assert vultorch.gradcheck(
+    assert vulkann.gradcheck(lambda a, b: _MulAddFn.apply(a, b, 1.5).sum(), x, y, device=device)
+    assert vulkann.gradcheck(
         lambda a, b: (_SplitSquareFn.apply(a, b)[0] + _SplitSquareFn.apply(a, b)[1]).sum(),
         x,
         y,
@@ -67,7 +67,7 @@ def test_custom_autograd_function_single_and_multi_output(device):
 
 @pytest.mark.parametrize("device", _devices())
 def test_autograd_grad_and_higher_order(device):
-    x = vultorch.tensor([1.5, -2.0, 0.5], device=device, requires_grad=True)
+    x = vulkann.tensor([1.5, -2.0, 0.5], device=device, requires_grad=True)
     y = (x * x * x).sum()  # x^3 -> dy/dx = 3x^2 -> d2y/dx2 = 6x
 
     (g1,) = grad(y, x, create_graph=True)
@@ -77,7 +77,7 @@ def test_autograd_grad_and_higher_order(device):
     np.testing.assert_allclose(g2.numpy(), 6.0 * x.numpy(), rtol=1e-4, atol=1e-4)
 
     # allow_unused check
-    unused = vultorch.tensor([1.0], device=device, requires_grad=True)
+    unused = vulkann.tensor([1.0], device=device, requires_grad=True)
     with pytest.raises(RuntimeError, match="not have been used"):
         grad(y, (x, unused), allow_unused=False)
     gx, gu = grad(y, (x, unused), allow_unused=True)
@@ -86,8 +86,8 @@ def test_autograd_grad_and_higher_order(device):
 
 @pytest.mark.parametrize("device", _devices())
 def test_inplace_version_counter_raises(device):
-    x = vultorch.tensor([[1.0, 2.0], [3.0, 4.0]], device=device, requires_grad=True)
-    y = vultorch.tensor([[2.0, 1.0], [0.5, 1.5]], device=device, requires_grad=True)
+    x = vulkann.tensor([[1.0, 2.0], [3.0, 4.0]], device=device, requires_grad=True)
+    y = vulkann.tensor([[2.0, 1.0], [0.5, 1.5]], device=device, requires_grad=True)
     z = _MulAddFn.apply(x * 1.0, y, 2.0)
 
     # Mutate the tensor saved for backward (x * 1.0 is saved, or mutate y directly)
@@ -98,9 +98,9 @@ def test_inplace_version_counter_raises(device):
 
 @pytest.mark.parametrize("device", _devices())
 def test_activation_checkpointing_matches_uncheckpointed(device):
-    vultorch.manual_seed(123)
+    vulkann.manual_seed(123)
     layers = [nn.Linear(32, 32, device=device) for _ in range(6)]
-    x = vultorch.randn(8, 32, device=device, requires_grad=True)
+    x = vulkann.randn(8, 32, device=device, requires_grad=True)
 
     def run_blocks(inp):
         h = inp
@@ -143,24 +143,24 @@ def test_activation_checkpointing_matches_uncheckpointed(device):
 
 @pytest.mark.parametrize("device", _devices())
 def test_slang_differentiable_ops_gradcheck(device):
-    import vultorch.nn.functional as F
+    import vulkann.nn.functional as F
 
-    x = vultorch.tensor(
+    x = vulkann.tensor(
         [[-1.5, -0.2, 0.4, 1.8], [0.1, -2.5, 2.2, -0.7]], device=device, requires_grad=True
     )
-    y = vultorch.tensor(
+    y = vulkann.tensor(
         [[0.5, -0.8, 1.1, 0.9], [-0.3, -1.2, 1.0, 0.2]], device=device, requires_grad=True
     )
 
-    assert vultorch.gradcheck(lambda t: F.mish(t).sum(), x, device=device, atol=1e-3, rtol=1e-3)
-    assert vultorch.gradcheck(
+    assert vulkann.gradcheck(lambda t: F.mish(t).sum(), x, device=device, atol=1e-3, rtol=1e-3)
+    assert vulkann.gradcheck(
         lambda t: F.hardswish(t).sum(), x, device=device, atol=1e-3, rtol=1e-3
     )
-    assert vultorch.gradcheck(
+    assert vulkann.gradcheck(
         lambda t: F.leaky_relu(t, 0.1).sum(), x, device=device, atol=1e-3, rtol=1e-3
     )
-    assert vultorch.gradcheck(lambda t: F.elu(t, 1.0).sum(), x, device=device, atol=1e-3, rtol=1e-3)
-    assert vultorch.gradcheck(
+    assert vulkann.gradcheck(lambda t: F.elu(t, 1.0).sum(), x, device=device, atol=1e-3, rtol=1e-3)
+    assert vulkann.gradcheck(
         lambda a, b: F.smooth_l1_loss(a, b, reduction="sum", beta=1.0),
         x,
         y,
@@ -168,7 +168,7 @@ def test_slang_differentiable_ops_gradcheck(device):
         atol=1e-3,
         rtol=1e-3,
     )
-    assert vultorch.gradcheck(
+    assert vulkann.gradcheck(
         lambda a, b: F.cosine_similarity(a, b, dim=-1).sum(),
         x,
         y,

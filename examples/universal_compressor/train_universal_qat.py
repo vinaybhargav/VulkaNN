@@ -10,9 +10,9 @@ import time
 import argparse
 import numpy as np
 
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 try:
     from .model_qat import UniversalQATTransformer
@@ -48,7 +48,7 @@ def collect_training_corpora() -> bytes:
     if len(data) == 0:
         # Fallback synthetic diverse text
         text = (
-            "VulTorch: High-Performance Pure Vulkan Deep Learning Framework. "
+            "VulkaNN: High-Performance Pure Vulkan Deep Learning Framework. "
             "Universal 8-Bit Quantization-Aware Neural Text Compressor. "
             "Eliminating CUDA lock-in across AMD, Intel, and NVIDIA GPUs. "
         ) * 500
@@ -66,7 +66,7 @@ def pretrain_qat_universal(
     device: str = "vk:0",
 ):
     print("=" * 75)
-    print("🌍 VulTorch Universal Neural Codec: 1.25M Q8 QAT Pre-Training")
+    print("🌍 VulkaNN Universal Neural Codec: 1.25M Q8 QAT Pre-Training")
     print("=" * 75)
 
     data = collect_training_corpora()

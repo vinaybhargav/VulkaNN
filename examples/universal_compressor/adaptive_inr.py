@@ -1,5 +1,5 @@
 """
-Discrete Positional Implicit Neural Representation (INR) Network for VulTorch.
+Discrete Positional Implicit Neural Representation (INR) Network for VulkaNN.
 
 Architecture:
   - Total Parameters: Exactly 3,072 parameters (384 * 8, strictly divisible by 8).
@@ -12,8 +12,8 @@ Architecture:
 
 import math
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 
 class MultiOctaveSnake(nn.Module):

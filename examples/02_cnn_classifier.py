@@ -3,9 +3,9 @@ Example 02: CNN Classifier
 2D Convolution, Batch Normalization, Max Pooling, and Adaptive Average Pooling.
 """
 
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 
 class SimpleCNN(nn.Module):

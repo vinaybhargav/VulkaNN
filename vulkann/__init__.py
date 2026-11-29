@@ -1,9 +1,11 @@
 """
-VulTorch: A High-Performance Pure Vulkan Deep Learning Library
+VulkaNN: A High-Performance Pure Vulkan Deep Learning Library
 """
 
+from __future__ import annotations
+
 import numpy as np
-from typing import Tuple, List, Union, Optional
+from typing import Tuple, List, Union, Optional, Sequence
 
 from .tensor import (
     Tensor,
@@ -35,7 +37,7 @@ from . import linalg
 from . import fft
 from . import quantization
 from .serialization import save_safetensors, load_safetensors
-from . import _vultorch_backend as _backend
+from . import _vulkann_backend as _backend
 
 import builtins as _builtins
 import threading
@@ -1248,8 +1250,8 @@ bool = _bool_dtype
 class _NoCudaNotice:
     def __getattr__(self, name):
         raise AttributeError(
-            "VulTorch is built entirely on open Vulkan! "
-            "No CUDA or ROCm is used. Use 'vultorch.vulkan' or device='vk' / 'vk:0' instead."
+            "VulkaNN is built entirely on open Vulkan! "
+            "No CUDA or ROCm is used. Use 'vulkann.vulkan' or device='vk' / 'vk:0' instead."
         )
 
 

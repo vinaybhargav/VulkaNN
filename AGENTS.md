@@ -1,6 +1,6 @@
-# AGENTS.md — Guidance for AI Coding Agents Working with VulTorch
+# AGENTS.md — Guidance for AI Coding Agents Working with VulkaNN
 
-This repository implements **VulTorch**, a pure Khronos Vulkan deep learning framework built on custom Slang compute shaders.
+This repository implements **VulkaNN**, a pure Khronos Vulkan deep learning framework built on custom Slang compute shaders.
 
 When generating code or editing this repository, adhere strictly to the following rules:
 
@@ -24,13 +24,13 @@ When generating code or editing this repository, adhere strictly to the followin
 ## 3. Preferred Architectural Patterns
 - **Device Instantiation:**
   ```python
-  import vultorch as torch
+  import vulkann as torch
   device = "vk:0" if torch.vulkan.is_available() else "cpu"
   x = torch.randn(64, 128, device=device)
   ```
 - **Heterogeneous Multi-GPU:**
   ```python
-  import vultorch.nn as nn
+  import vulkann.nn as nn
   dp_model = nn.DataParallel(model, device_ids=["all"], balance="auto")
   ```
 - **Graph Replay:**

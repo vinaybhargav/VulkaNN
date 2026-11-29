@@ -1,5 +1,5 @@
 """
-Universal 1.25M Parameter Q8 QAT Autoregressive Byte Transformer for VulTorch.
+Universal 1.25M Parameter Q8 QAT Autoregressive Byte Transformer for VulkaNN.
 
 Architecture & Quantization:
   - 1,250,560 total parameters (~1.25M), exactly 1.25 MB in packed INT8 weights.
@@ -14,9 +14,9 @@ Architecture & Quantization:
 
 import math
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
-from vultorch.autograd import Function
+import vulkann as torch
+import vulkann.nn as nn
+from vulkann.autograd import Function
 
 
 def project_to_e8_lattice(x: torch.Tensor) -> torch.Tensor:

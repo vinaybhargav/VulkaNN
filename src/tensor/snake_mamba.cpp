@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 // ============================================================================
@@ -683,4 +683,4 @@ NativeTensor::selective_scan_backward(std::shared_ptr<NativeTensor> grad_out,
     return {du, ddelta, dA, dB, dC, dD};
 }
 
-} // namespace vultorch
+} // namespace vulkann

@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-import vultorch as torch
-from vultorch.testing import gradcheck
+import vulkann as torch
+from vulkann.testing import gradcheck
 
 GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
 DEVICES = ["cpu"] + GPU_DEVICES

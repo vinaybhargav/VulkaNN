@@ -9,7 +9,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-namespace vultorch
+namespace vulkann
 {
 
 struct PipelineRecord
@@ -61,4 +61,4 @@ class VulkanPipelineManager
                   uint32_t group_count_y = 1, uint32_t group_count_z = 1);
 };
 
-} // namespace vultorch
+} // namespace vulkann

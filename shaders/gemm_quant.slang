@@ -1,5 +1,5 @@
 // Weight-Only int8 & int4 Group-Wise Quantized Linear / GEMM Kernel (`nn.QuantizedLinear`)
-// and GPU-side AMP inf/nan gradient check & unscale kernel (`vultorch.amp.GradScaler`).
+// and GPU-side AMP inf/nan gradient check & unscale kernel (`vulkann.amp.GradScaler`).
 //
 // Quantized GEMM computes:
 //   Y[m, n] = sum_{k=0..K-1} X[m, k] * dequant(W_q[n, k]) + (has_bias ? Bias[n] : 0)

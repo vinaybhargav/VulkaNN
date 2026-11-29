@@ -1,6 +1,6 @@
 """
 Lossless Transform Pipeline: Burrows-Wheeler Transform (BWT), Move-To-Front (MTF),
-and Zero-Run-Length-Encoding (RLE) for VulTorch Neural Compression.
+and Zero-Run-Length-Encoding (RLE) for VulkaNN Neural Compression.
 
 Guarantees 100% bit-exact lossless roundtrips.
 """

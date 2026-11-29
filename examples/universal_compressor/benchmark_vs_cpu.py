@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-VulTorch Benchmark: GPU vs CPU Matrix Multiplication and Neural Network Inference
+VulkaNN Benchmark: GPU vs CPU Matrix Multiplication and Neural Network Inference
 """
 
 import time
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 
 def benchmark_matmul(size=2048, iterations=10):

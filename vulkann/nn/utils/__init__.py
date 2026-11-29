@@ -1,10 +1,10 @@
 """
-Neural Network Utilities (vultorch.nn.utils)
+Neural Network Utilities (vulkann.nn.utils)
 """
 
 from typing import Iterable, Union
 import math
-import vultorch
+import vulkann
 from ...tensor import Tensor
 from ...autograd import no_grad
 
@@ -26,17 +26,17 @@ def clip_grad_norm_(
     norm_type = float(norm_type)
 
     if len(grads) == 0:
-        return vultorch.tensor(0.0)
+        return vulkann.tensor(0.0)
 
     with no_grad():
         first_dev = grads[0].device
         if norm_type == math.inf:
             norms = [g.abs().max() for g in grads]
             total_norm = max(float(n.item()) for n in norms)
-            total_norm_t = vultorch.tensor(total_norm, device=first_dev)
+            total_norm_t = vulkann.tensor(total_norm, device=first_dev)
         else:
             # GPU sum of power of norms
-            sum_norms = vultorch.tensor(0.0, device=first_dev)
+            sum_norms = vulkann.tensor(0.0, device=first_dev)
             for g in grads:
                 g_dev = g.to(first_dev)
                 if norm_type == 2.0:

@@ -1,7 +1,7 @@
 import os
 import hashlib
 import pytest
-import vultorch
+import vulkann
 from examples.universal_compressor.codec import (
     load_universal_model,
     compress_text,
@@ -10,9 +10,9 @@ from examples.universal_compressor.codec import (
 
 
 def _vk_devices():
-    if not vultorch.vulkan.is_available():
+    if not vulkann.vulkan.is_available():
         return []
-    return [f"vk:{i}" for i in range(vultorch.vulkan.device_count())]
+    return [f"vk:{i}" for i in range(vulkann.vulkan.device_count())]
 
 
 @pytest.mark.parametrize("device", _vk_devices())
@@ -36,7 +36,7 @@ def test_universal_qat_codec_unseen_text_lossless(device):
 
     # Completely unseen test payload
     unseen_payload = (
-        b"VulTorch: 100% Khronos Vulkan + Slang deep learning framework. "
+        b"VulkaNN: 100% Khronos Vulkan + Slang deep learning framework. "
         b"Testing zero per-file training universal Q8 QAT compression! "
         b"Deterministic integer dot products and range coding verification. "
         b"Values: 0123456789, Symbols: !@#$%^&*()_+-=[]{}|;':\",./<>? "

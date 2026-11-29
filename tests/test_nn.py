@@ -1,8 +1,8 @@
 import pytest
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 
 def test_linear_layer():

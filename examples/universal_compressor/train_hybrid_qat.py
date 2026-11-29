@@ -17,9 +17,9 @@ import time
 import glob
 import gzip
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
-from vultorch.optim import AdamW
+import vulkann as torch
+import vulkann.nn as nn
+from vulkann.optim import AdamW
 
 from examples.universal_compressor.model_qat import UniversalQATTransformer
 from examples.universal_compressor.transforms import forward_transforms

@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::where_op(const std::shared_ptr<NativeTensor> &cond,
@@ -622,4 +622,4 @@ void NativeTensor::index_add_(int64_t dim, const std::shared_ptr<NativeTensor> &
     }
 }
 
-} // namespace vultorch
+} // namespace vulkann

@@ -23,9 +23,19 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake \
+            build-essential cmake curl \
             libvulkan-dev vulkan-tools mesa-vulkan-drivers glslang-tools \
             vulkan-validationlayers
+
+      - name: Install Slang compiler (slangc)
+        env:
+          SLANG_VERSION: "2026.18.2"
+        run: |
+          curl -sSL "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz" \
+            -o /tmp/slang.tar.gz
+          sudo tar -xzf /tmp/slang.tar.gz -C /usr/local --strip-components=0
+          sudo ldconfig
+          slangc -v
 
       - uses: actions/setup-python@v5
         with:
@@ -35,7 +45,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/pip install numpy pytest pybind11
+          .venv/bin/pip install numpy pytest pybind11 scikit-build-core
 
       - name: Fetch Vulkan headers
         run: ./scripts/fetch_deps.sh
@@ -65,7 +75,7 @@ jobs:
           exit $status
 
       - name: Build a wheel
-        run: .venv/bin/pip wheel . --no-deps -w dist
+        run: .venv/bin/pip wheel . --no-build-isolation --no-deps -w dist
 
       - name: Install the wheel outside the source tree and run it
         run: |
@@ -74,7 +84,7 @@ jobs:
           cd /tmp
           /tmp/wheeltest/bin/python -c "
           import numpy as np
-          import vultorch as torch
+          import vulkann as torch
           print('version:', torch.__version__)
           x = torch.tensor(np.array([1.0, 2.0, 3.0], np.float32), requires_grad=True)
           (x * x).sum().backward()

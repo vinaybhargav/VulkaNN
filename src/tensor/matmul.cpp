@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 namespace
@@ -13,6 +13,8 @@ enum class MatmulRequirement
     None,
     // Needs a 16x16x16 f16 x f16 -> f32 cooperative-matrix configuration.
     Fp16CoopMat,
+    // Needs strideA_k == 1, strideB_n == 1, and 4-element alignment for float4 loads/stores.
+    Vec4Aligned,
 };
 
 struct MatmulCandidate
@@ -37,7 +39,9 @@ constexpr MatmulCandidate kMatmulCandidates[] = {
     {"gemm_t64_k16_r8", 64u, 4u * 16u * 2u * (64u + 1u), 64u, MatmulRequirement::None, true},
     {"gemm_t128_k8_r8", 128u, 4u * 8u * 2u * (128u + 1u), 256u, MatmulRequirement::None, true},
     {"gemm_t128_k16_r8", 128u, 4u * 16u * 2u * (128u + 1u), 256u, MatmulRequirement::None, true},
-    // Legacy entry-point aliases kept selectable via VULTORCH_MATMUL_KERNEL.
+    {"gemm_vec4_t128x64_k16", 128u, 12608u, 256u, MatmulRequirement::Vec4Aligned, true},
+    {"gemm_vec4_t128x128_k16", 128u, 16704u, 256u, MatmulRequirement::Vec4Aligned, true},
+    // Legacy entry-point aliases kept selectable via VULKANN_MATMUL_KERNEL.
     {"matmul", 32u, 4u * 16u * 2u * (32u + 1u), 256u, MatmulRequirement::None, false},
     {"matmul_tiled64", 64u, 4u * 16u * 2u * (64u + 1u), 256u, MatmulRequirement::None, false},
     {"matmul_tiled", 128u, 4u * 16u * 2u * (128u + 1u), 256u, MatmulRequirement::None, false},
@@ -72,14 +76,15 @@ bool env_flag_enabled(const char *name, bool default_value)
 //
 // 1. Filter by what the device reports it can run (shared memory, workgroup
 //    size, tile fits the problem).
-// 2. Honour VULTORCH_MATMUL_KERNEL=<shader> for benchmarking a specific
+// 2. Honour VULKANN_MATMUL_KERNEL=<shader> for benchmarking a specific
 // variant.
 // 3. Measure the survivors once and cache the winner per (device, M, N, K,
 // trans).
 //    Training reuses a handful of shapes, so this cost is paid a few times.
-// VULTORCH_AUTOTUNE=0 disables step 3 and takes the largest viable tile.
+// VULKANN_AUTOTUNE=0 disables step 3 and takes the largest viable tile.
 MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, uint32_t K,
-                                  bool trans_a, bool trans_b, const MatmulDispatch &run)
+                                  bool trans_a, bool trans_b, bool vec4_aligned,
+                                  const MatmulDispatch &run)
 {
     const auto dev = VulkanManager::instance_ref().get_device(device_id);
     const DeviceCapabilities &caps = dev->capabilities;
@@ -102,6 +107,11 @@ MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, ui
             if (64u % caps.subgroup_size != 0u)
                 continue;
         }
+        else if (candidate.requirement == MatmulRequirement::Vec4Aligned)
+        {
+            if (!vec4_aligned)
+                continue;
+        }
         candidates.push_back({candidate.shader, candidate.tile});
         if (candidate.auto_candidate)
         {
@@ -114,7 +124,7 @@ MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, ui
     // 2. Explicit override, read every call so it can be changed at runtime
     //    (benchmarks and tests). Not cached: an override must win over the
     //    measurement cache.
-    const char *const forced = std::getenv("VULTORCH_MATMUL_KERNEL");
+    const char *const forced = std::getenv("VULKANN_MATMUL_KERNEL");
     if (forced != nullptr)
     {
         const std::string wanted(forced);
@@ -146,7 +156,7 @@ MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, ui
             return it->second;
     }
 
-    if (!env_flag_enabled("VULTORCH_AUTOTUNE", true))
+    if (!env_flag_enabled("VULKANN_AUTOTUNE", true))
         return auto_candidates.back();
 
     MatmulChoice best = auto_candidates.front();
@@ -386,16 +396,34 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
             pc.offsetC = 0u;
 
             std::shared_ptr<VulkanBuffer> bias_buf = bias_in ? bias_in->gpu_buf() : out->gpu_buf();
-            const bool can_coop = dev->capabilities.fp16_coopmat_16x16 && (M % 16u == 0u) &&
-                                  (N % 16u == 0u) && (K1 % 16u == 0u) && strideA_k == 1u &&
-                                  strideB_n == 1u;
+            const bool can_coop2 = dev->capabilities.coopmat2_workgroup_scope &&
+                                   dev->capabilities.coopmat2_flexible_dimensions &&
+                                   (M % 128u == 0u) && (N % 128u == 0u) && (K1 % 32u == 0u) &&
+                                   strideA_k == 1u && strideB_n == 1u && bias_in == nullptr &&
+                                   epilogue == 0u;
+            const bool can_coop = dev->capabilities.fp16_coopmat_16x16 &&
+                                  dev->capabilities.subgroup_size >= 16u &&
+                                  (256u % dev->capabilities.subgroup_size == 0u) &&
+                                  dev->capabilities.max_shared_memory_bytes >= 32256u &&
+                                  strideA_k == 1u && strideB_n == 1u;
 
-            if (can_coop && epilogue == 0u)
+            if (can_coop2)
             {
+                const uint32_t gx = N / 128u;
+                const uint32_t gy = M / 128u;
+                VulkanPipelineManager::instance().dispatch(
+                    device_id, "matmul_coopmat2_fp16",
+                    {a_in->gpu_buf(), b_in->gpu_buf(), out->gpu_buf(), bias_buf}, &pc, sizeof(pc),
+                    gx, gy, static_cast<uint32_t>(batch_count));
+            }
+            else if (can_coop && epilogue == 0u)
+            {
+                const uint32_t gx = (N + 63u) / 64u;
+                const uint32_t gy = (M + 127u) / 128u;
                 VulkanPipelineManager::instance().dispatch(
                     device_id, "matmul_coopmat_fp16",
                     {a_in->gpu_buf(), b_in->gpu_buf(), out->gpu_buf(), bias_buf}, &pc, sizeof(pc),
-                    N / 16u, M / 16u, static_cast<uint32_t>(batch_count));
+                    gx, gy, static_cast<uint32_t>(batch_count));
             }
             else
             {
@@ -469,8 +497,11 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
 
         auto run_variant = [&](const char *shader, uint32_t tile)
         {
-            const uint32_t group_x = (N + tile - 1u) / tile;
-            const uint32_t group_y = (M + tile - 1u) / tile;
+            const bool is_128x64 = (std::strcmp(shader, "gemm_vec4_t128x64_k16") == 0);
+            const uint32_t tile_x = is_128x64 ? 64u : tile;
+            const uint32_t tile_y = is_128x64 ? 128u : tile;
+            const uint32_t group_x = (N + tile_x - 1u) / tile_x;
+            const uint32_t group_y = (M + tile_y - 1u) / tile_y;
             VulkanPipelineManager::instance().dispatch(
                 device_id, shader, {a_in->gpu_buf(), b_in->gpu_buf(), out->gpu_buf(), bias_buf},
                 &pc, sizeof(pc), group_x, group_y, static_cast<uint32_t>(batch_count));
@@ -494,8 +525,13 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
 
         const bool eff_ta = trans_a || (strideA_k != 1u);
         const bool eff_tb = trans_b || (strideB_n != 1u);
+        const bool vec4_aligned =
+            (strideA_k == 1u) && (strideB_n == 1u) && (M % 4u == 0u) && (N % 4u == 0u) &&
+            (K1 % 4u == 0u) && (pc.offsetA % 4u == 0u) && (pc.offsetB % 4u == 0u) &&
+            (strideA_m % 4u == 0u) && (strideB_k % 4u == 0u) && (strideA_b % 4u == 0u) &&
+            (strideB_b % 4u == 0u);
         const MatmulChoice choice = select_matmul_shader(static_cast<uint32_t>(device_id), M, N, K1,
-                                                         eff_ta, eff_tb, run_variant);
+                                                         eff_ta, eff_tb, vec4_aligned, run_variant);
         run_variant(choice.shader, choice.tile);
         return out;
     }
@@ -572,4 +608,4 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
     return out;
 }
 
-} // namespace vultorch
+} // namespace vulkann

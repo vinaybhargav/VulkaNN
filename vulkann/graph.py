@@ -1,12 +1,12 @@
 """
-VulTorch Command-Buffer Graph Capture & Replay (`VulkanGraph` and `@vultorch.compile`).
+VulkaNN Command-Buffer Graph Capture & Replay (`VulkanGraph` and `@vulkann.compile`).
 """
 
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 import functools
 
 from .tensor import Tensor, Device, resolve_device
-from . import _vultorch_backend as _backend
+from . import _vulkann_backend as _backend
 
 
 class VulkanGraph:
@@ -181,5 +181,5 @@ def compile(fn: Optional[Callable] = None, *, device: Optional[Union[str, Device
         graph.replay()
         return static_out
 
-    wrapper._vultorch_graph_cache = cache
+    wrapper._vulkann_graph_cache = cache
     return wrapper

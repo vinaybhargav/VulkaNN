@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 NativeTensor::NativeTensor(const std::vector<int64_t> &s, int dev_id, ScalarType dt)
@@ -578,4 +578,4 @@ void NativeTensor::zero_()
     fill_(0.0f);
 }
 
-} // namespace vultorch
+} // namespace vulkann

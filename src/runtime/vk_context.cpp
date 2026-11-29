@@ -1,10 +1,11 @@
 #include "vk_context.hpp"
 #include "vk_graph.hpp"
+#include "vk_memory.hpp"
 #include "vk_pipeline.hpp"
 #include <cstring>
 #include <sstream>
 
-namespace vultorch
+namespace vulkann
 {
 
 VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
@@ -119,12 +120,22 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     std::vector<const char *> enabled_extensions;
     bool has_atomic_float_ext = false;
     bool has_subgroup_size_ctrl_ext = false;
+    bool has_coopmat2_ext = false;
+    bool has_coopmat_maint1_ext = false;
     for (const auto &e : available_exts)
     {
         if (std::strcmp(e.extensionName, "VK_KHR_cooperative_matrix") == 0)
         {
             has_cooperative_matrix = true;
             enabled_extensions.push_back("VK_KHR_cooperative_matrix");
+        }
+        else if (std::strcmp(e.extensionName, "VK_NV_cooperative_matrix2") == 0)
+        {
+            has_coopmat2_ext = true;
+        }
+        else if (std::strcmp(e.extensionName, "VK_EXT_cooperative_matrix_maintenance1") == 0)
+        {
+            has_coopmat_maint1_ext = true;
         }
         else if (std::strcmp(e.extensionName, "VK_EXT_shader_atomic_float") == 0)
         {
@@ -133,6 +144,11 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
         else if (std::strcmp(e.extensionName, "VK_EXT_subgroup_size_control") == 0)
         {
             has_subgroup_size_ctrl_ext = true;
+        }
+        else if (std::strcmp(e.extensionName, "VK_KHR_push_descriptor") == 0)
+        {
+            has_push_descriptor = true;
+            enabled_extensions.push_back("VK_KHR_push_descriptor");
         }
     }
 
@@ -173,6 +189,49 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     coop_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR;
     coop_features.cooperativeMatrix = VK_TRUE;
 
+    VkPhysicalDeviceCooperativeMatrixMaintenance1FeaturesEXT coop_maint1_features{};
+    coop_maint1_features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_MAINTENANCE_1_FEATURES_EXT;
+    if (has_coopmat_maint1_ext)
+    {
+        VkPhysicalDeviceFeatures2 test_feats{};
+        test_feats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        test_feats.pNext = &coop_maint1_features;
+        vkGetPhysicalDeviceFeatures2(physical_device, &test_feats);
+        capabilities.cooperative_matrix_maintenance1 = true;
+        enabled_extensions.push_back("VK_EXT_cooperative_matrix_maintenance1");
+    }
+
+    VkPhysicalDeviceCooperativeMatrix2FeaturesNV coopmat2_features{};
+    coopmat2_features.sType =
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
+    if (has_coopmat2_ext)
+    {
+        VkPhysicalDeviceFeatures2 test_feats{};
+        test_feats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        test_feats.pNext = &coopmat2_features;
+        vkGetPhysicalDeviceFeatures2(physical_device, &test_feats);
+        if (coopmat2_features.cooperativeMatrixWorkgroupScope)
+        {
+            capabilities.coopmat2_workgroup_scope = true;
+            capabilities.coopmat2_flexible_dimensions =
+                coopmat2_features.cooperativeMatrixFlexibleDimensions == VK_TRUE;
+            enabled_extensions.push_back("VK_NV_cooperative_matrix2");
+
+            VkPhysicalDeviceCooperativeMatrix2PropertiesNV cm2_props{};
+            cm2_props.sType =
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_PROPERTIES_NV;
+            VkPhysicalDeviceProperties2 props2{};
+            props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+            props2.pNext = &cm2_props;
+            vkGetPhysicalDeviceProperties2(physical_device, &props2);
+            capabilities.coopmat2_max_workgroup_size =
+                cm2_props.cooperativeMatrixWorkgroupScopeMaxWorkgroupSize;
+            capabilities.coopmat2_max_dimension =
+                cm2_props.cooperativeMatrixFlexibleDimensionsMaxDimension;
+        }
+    }
+
     VkPhysicalDeviceShaderFloat16Int8Features enabled_float16{};
     enabled_float16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
     enabled_float16.shaderFloat16 = capabilities.float16_arithmetic ? VK_TRUE : VK_FALSE;
@@ -183,6 +242,16 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     {
         *chain_tail = &coop_features;
         chain_tail = &coop_features.pNext;
+    }
+    if (capabilities.cooperative_matrix_maintenance1)
+    {
+        *chain_tail = &coop_maint1_features;
+        chain_tail = &coop_maint1_features.pNext;
+    }
+    if (capabilities.coopmat2_workgroup_scope)
+    {
+        *chain_tail = &coopmat2_features;
+        chain_tail = &coopmat2_features.pNext;
     }
     if (capabilities.shader_atomic_float)
     {
@@ -227,6 +296,16 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     if (res != VK_SUCCESS)
     {
         throw std::runtime_error("Failed to create Vulkan logical device " + std::to_string(id));
+    }
+
+    if (has_push_descriptor)
+    {
+        cmd_push_descriptor_set = reinterpret_cast<PFN_vkCmdPushDescriptorSetKHR>(
+            vkGetDeviceProcAddr(device, "vkCmdPushDescriptorSetKHR"));
+        if (cmd_push_descriptor_set == nullptr)
+        {
+            has_push_descriptor = false;
+        }
     }
 
     // Query cooperative matrix properties
@@ -382,13 +461,11 @@ void VulkanDeviceContext::add_compute_barrier(VkCommandBuffer cmd)
     mem_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
     mem_barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
     mem_barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
-                                VK_ACCESS_HOST_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT |
-                                VK_ACCESS_TRANSFER_WRITE_BIT;
+                                VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
 
     vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT |
-                             VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0, 1, &mem_barrier, 0, nullptr, 0, nullptr);
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                         1, &mem_barrier, 0, nullptr, 0, nullptr);
 }
 
 void VulkanDeviceContext::record_copy(VkBuffer src, VkBuffer dst, VkDeviceSize size_bytes,
@@ -514,6 +591,32 @@ void VulkanDeviceContext::open_batch_locked()
     open_slot = static_cast<int32_t>(next_slot);
     next_slot = (next_slot + 1) % kSlotCount;
     ops_in_batch = 0;
+}
+
+void VulkanDeviceContext::finish_dispatch_locked(
+    const std::vector<std::shared_ptr<VulkanBuffer>> &buffers)
+{
+    Slot &slot = slots[static_cast<size_t>(open_slot)];
+    if (!buffers.empty())
+    {
+        slot.pending_buffers.insert(slot.pending_buffers.end(), buffers.begin(), buffers.end());
+    }
+
+    ++ops_in_batch;
+    dispatches_recorded.fetch_add(1, std::memory_order_relaxed);
+
+    VkDeviceSize slot_bytes = 0;
+    for (const auto &b : slot.pending_buffers)
+    {
+        if (b)
+            slot_bytes += b->size;
+    }
+
+    if (ops_in_batch >= effective_max_ops_per_batch() ||
+        slot_bytes >= max_in_flight_temp_bytes() / 2ULL)
+    {
+        flush_locked();
+    }
 }
 
 void VulkanDeviceContext::flush_locked()
@@ -710,9 +813,9 @@ VulkanManager::VulkanManager()
 {
     VkApplicationInfo app_info{};
     app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app_info.pApplicationName = "VulTorch Engine";
+    app_info.pApplicationName = "VulkaNN Engine";
     app_info.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-    app_info.pEngineName = "VulTorch";
+    app_info.pEngineName = "VulkaNN";
     app_info.engineVersion = VK_MAKE_VERSION(1, 0, 0);
     app_info.apiVersion = VK_API_VERSION_1_3;
 
@@ -888,4 +991,4 @@ void VulkanManager::synchronize_all()
     }
 }
 
-} // namespace vultorch
+} // namespace vulkann

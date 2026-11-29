@@ -1,8 +1,8 @@
 import pytest
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
-from vultorch.optim import lr_scheduler
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
+from vulkann.optim import lr_scheduler
 import tempfile
 import os
 
@@ -55,7 +55,8 @@ def test_safetensors_roundtrip():
         torch.save_safetensors(tensors, path, metadata={"format": "pt"})
         assert os.path.exists(path)
 
-        loaded = torch.load_safetensors(path, device="vk:1")
+        target_dev = "vk:1" if torch.vulkan.device_count() >= 2 else "vk:0"
+        loaded = torch.load_safetensors(path, device=target_dev)
         assert set(loaded.keys()) == set(tensors.keys())
         assert torch.allclose(loaded["weight"].cpu(), tensors["weight"].cpu())
         assert torch.allclose(loaded["bias"].cpu(), tensors["bias"].cpu())

@@ -3,9 +3,9 @@ Example 04: Mamba & Snake Activations
 State-Space Sequence Models and Periodic Wavelet-like Activations.
 """
 
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.optim as optim
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.optim as optim
 
 
 class SnakeMambaModel(nn.Module):

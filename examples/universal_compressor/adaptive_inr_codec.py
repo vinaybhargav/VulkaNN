@@ -1,5 +1,5 @@
 """
-Adaptive Discrete Snake Positional Implicit Neural Codec for VulTorch.
+Adaptive Discrete Snake Positional Implicit Neural Codec for VulkaNN.
 
 Engineered to hit the ~10% Compression Ratio Target:
   - Total Parameters: Exactly 3,072 parameters (divisible by 8 for AVX/NEON/GPU execution).
@@ -16,9 +16,9 @@ import time
 import struct
 import argparse
 import numpy as np
-import vultorch as torch
-import vultorch.nn as nn
-from vultorch.optim import AdamW
+import vulkann as torch
+import vulkann.nn as nn
+from vulkann.optim import AdamW
 
 from examples.universal_compressor.transforms import forward_transforms, inverse_transforms
 from examples.universal_compressor.adaptive_inr import (

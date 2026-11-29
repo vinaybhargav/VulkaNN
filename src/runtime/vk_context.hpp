@@ -10,7 +10,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-namespace vultorch
+namespace vulkann
 {
 
 class VulkanBuffer;
@@ -44,6 +44,11 @@ struct DeviceCapabilities
     // A 16x16x16 f16 x f16 -> f32 cooperative-matrix configuration at subgroup
     // scope. Required by shaders/matmul_coopmat.comp.
     bool fp16_coopmat_16x16 = false;
+    bool cooperative_matrix_maintenance1 = false;
+    bool coopmat2_workgroup_scope = false;
+    bool coopmat2_flexible_dimensions = false;
+    uint32_t coopmat2_max_workgroup_size = 0;
+    uint32_t coopmat2_max_dimension = 0;
 };
 
 struct DeviceInfo
@@ -94,6 +99,8 @@ class VulkanDeviceContext
     VkDeviceSize total_vram_bytes = 0;
     DeviceCapabilities capabilities;
     bool has_cooperative_matrix = false;
+    bool has_push_descriptor = false;
+    PFN_vkCmdPushDescriptorSetKHR cmd_push_descriptor_set = nullptr;
     std::vector<CooperativeMatrixConfig> cooperative_matrix_configs;
 
     VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev);
@@ -188,18 +195,7 @@ class VulkanDeviceContext
         {
             pending_descriptors.push_back(descriptor);
         }
-        if (!buffers.empty())
-        {
-            slot.pending_buffers.insert(slot.pending_buffers.end(), buffers.begin(), buffers.end());
-        }
-
-        ++ops_in_batch;
-        dispatches_recorded.fetch_add(1, std::memory_order_relaxed);
-
-        if (ops_in_batch >= effective_max_ops_per_batch())
-        {
-            flush_locked();
-        }
+        finish_dispatch_locked(buffers);
     }
 
     // Records a device-to-device buffer copy into the open batch without
@@ -267,6 +263,7 @@ class VulkanDeviceContext
     void open_batch_locked();
     void flush_locked();
     void synchronize_locked();
+    void finish_dispatch_locked(const std::vector<std::shared_ptr<VulkanBuffer>> &buffers);
     static void add_compute_barrier(VkCommandBuffer cmd);
 
     VkCommandBuffer active_graph_cmd() const;
@@ -300,4 +297,4 @@ class VulkanManager
     void synchronize_all();
 };
 
-} // namespace vultorch
+} // namespace vulkann

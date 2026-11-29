@@ -1,6 +1,6 @@
 import pytest
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 
 def test_nn_init_methods():

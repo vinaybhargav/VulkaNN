@@ -1,10 +1,10 @@
 """
-Activation Checkpointing (vultorch.utils.checkpoint)
+Activation Checkpointing (vulkann.utils.checkpoint)
 Trades extra recomputation during backward for大幅 reduced peak activation VRAM.
 """
 
 from typing import Callable, Tuple, Any
-import vultorch
+import vulkann
 from ..autograd import Function, no_grad, enable_grad, _run_backward
 
 
@@ -13,14 +13,14 @@ class _CheckpointFunction(Function):
     def forward(ctx, run_function, preserve_rng_state, _param_sentinel, *args):
         ctx.run_function = run_function
         ctx.preserve_rng_state = preserve_rng_state
-        ctx.had_autocast = vultorch.amp.is_autocast_enabled()
-        ctx.autocast_dtype = vultorch.amp.get_autocast_dtype()
+        ctx.had_autocast = vulkann.amp.is_autocast_enabled()
+        ctx.autocast_dtype = vulkann.amp.get_autocast_dtype()
 
         tensor_indices = []
         tensor_inputs = []
         non_tensor_inputs = {}
         for idx, arg in enumerate(args):
-            if isinstance(arg, vultorch.Tensor):
+            if isinstance(arg, vulkann.Tensor):
                 tensor_indices.append(idx)
                 tensor_inputs.append(arg)
             else:
@@ -51,7 +51,7 @@ class _CheckpointFunction(Function):
             rebuilt_args[idx] = val
 
         with enable_grad():
-            with vultorch.amp.autocast(dtype=ctx.autocast_dtype, enabled=ctx.had_autocast):
+            with vulkann.amp.autocast(dtype=ctx.autocast_dtype, enabled=ctx.had_autocast):
                 outputs = ctx.run_function(*rebuilt_args)
 
         if not isinstance(outputs, tuple):
@@ -60,7 +60,7 @@ class _CheckpointFunction(Function):
         diff_outputs = []
         diff_grads = []
         for out, g in zip(outputs, grad_outputs):
-            if isinstance(out, vultorch.Tensor) and out.requires_grad:
+            if isinstance(out, vulkann.Tensor) and out.requires_grad:
                 diff_outputs.append(out)
                 diff_grads.append(g)
 
@@ -99,11 +99,11 @@ def checkpoint(
     """
     _ = use_reentrant
     sentinel = None
-    if vultorch.is_grad_enabled() and not any(
-        isinstance(a, vultorch.Tensor) and a.requires_grad for a in args
+    if vulkann.is_grad_enabled() and not any(
+        isinstance(a, vulkann.Tensor) and a.requires_grad for a in args
     ):
-        if isinstance(function, vultorch.nn.Module) and any(
+        if isinstance(function, vulkann.nn.Module) and any(
             p.requires_grad for p in function.parameters()
         ):
-            sentinel = vultorch.zeros(1, device="cpu", requires_grad=True)
+            sentinel = vulkann.zeros(1, device="cpu", requires_grad=True)
     return _CheckpointFunction.apply(function, preserve_rng_state, sentinel, *args)

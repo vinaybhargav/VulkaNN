@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor> weight,
@@ -991,4 +991,4 @@ NativeTensor::avgpool2d_backward(const std::vector<int64_t> &in_shape, uint32_t 
     return grad_in;
 }
 
-} // namespace vultorch
+} // namespace vulkann

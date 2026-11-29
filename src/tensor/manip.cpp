@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor>
@@ -639,4 +639,4 @@ std::shared_ptr<NativeTensor> NativeTensor::roll(const std::vector<int64_t> &shi
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-} // namespace vultorch
+} // namespace vulkann

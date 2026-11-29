@@ -16,7 +16,7 @@
 #include <stdexcept>
 #include <vector>
 
-namespace vultorch
+namespace vulkann
 {
 
 // Single source of truth for elementwise op semantics. Both the CPU fallback
@@ -397,4 +397,4 @@ ensure_int32_for_index(const std::shared_ptr<NativeTensor> &idx)
     return cont->cast(ScalarType::Int32);
 }
 
-} // namespace vultorch
+} // namespace vulkann

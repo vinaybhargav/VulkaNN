@@ -1,5 +1,5 @@
 """
-VulTorch Data Loading Utilities (vultorch.utils.data)
+VulkaNN Data Loading Utilities (vulkann.utils.data)
 """
 
 import numpy as np
@@ -83,7 +83,7 @@ class DataLoader:
         return batch
 
     def __iter__(self) -> Iterator[Union[Tensor, Tuple[Tensor, ...]]]:
-        import vultorch
+        import vulkann
 
         n = len(self.dataset)
         # Fast path for unshuffled TensorDataset: contiguous slice along dim 0 without per-item indexing
@@ -104,7 +104,7 @@ class DataLoader:
             first_dev = self.dataset.tensors[0].device
             if self.shuffle and first_dev.type == "vk":
                 # Pure on-GPU permutation (zero per-batch PCIe index upload)
-                perm = vultorch.randperm(n, device=first_dev, dtype=vultorch.int32)
+                perm = vulkann.randperm(n, device=first_dev, dtype=vulkann.int32)
                 for start in range(0, n, self.batch_size):
                     end = min(start + self.batch_size, n)
                     if self.drop_last and (end - start) < self.batch_size:
@@ -123,7 +123,7 @@ class DataLoader:
                 idx_chunk = indices[start:end]
                 batched = []
                 for t in self.dataset.tensors:
-                    idx_t = vultorch.tensor(idx_chunk, device=t.device, dtype=vultorch.int32)
+                    idx_t = vulkann.tensor(idx_chunk, device=t.device, dtype=vulkann.int32)
                     batched.append(t.index_select(0, idx_t))
                 yield self._move(tuple(batched))
             return
@@ -140,7 +140,7 @@ class DataLoader:
                 batched = []
                 for field_idx in range(num_fields):
                     field_items = [item[field_idx] for item in items]
-                    batched.append(vultorch.stack(field_items, dim=0))
+                    batched.append(vulkann.stack(field_items, dim=0))
                 yield self._move(tuple(batched))
             else:
-                yield self._move(vultorch.stack(items, dim=0))
+                yield self._move(vulkann.stack(items, dim=0))

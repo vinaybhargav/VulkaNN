@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::softmax(int64_t dim, bool is_log)
@@ -431,4 +431,4 @@ NativeTensor::embedding_backward(std::shared_ptr<NativeTensor> indices, int64_t 
     return grad_weight;
 }
 
-} // namespace vultorch
+} // namespace vulkann

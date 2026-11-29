@@ -28,9 +28,9 @@ def _to_numpy(value: Any) -> np.ndarray:
 
 
 def _build(arrays: Sequence[np.ndarray], device: Any, requires_grad: bool) -> List[Tensor]:
-    import vultorch
+    import vulkann
 
-    return [vultorch.tensor(a, device=device, requires_grad=requires_grad) for a in arrays]
+    return [vulkann.tensor(a, device=device, requires_grad=requires_grad) for a in arrays]
 
 
 def _scalar(fn: Callable, arrays: Sequence[np.ndarray], device: Any) -> float:

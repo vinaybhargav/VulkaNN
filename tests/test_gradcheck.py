@@ -8,10 +8,10 @@ before it ever reaches a model.
 import numpy as np
 import pytest
 
-import vultorch as torch
-import vultorch.nn as nn
-from vultorch.autograd import Node
-from vultorch.testing import gradcheck
+import vulkann as torch
+import vulkann.nn as nn
+from vulkann.autograd import Node
+from vulkann.testing import gradcheck
 
 DEVICES = ["cpu"] + (["vk:0"] if torch.vulkan.device_count() > 0 else [])
 

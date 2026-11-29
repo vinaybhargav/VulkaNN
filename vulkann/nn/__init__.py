@@ -1,5 +1,5 @@
 """
-VulTorch Neural Network Library (vultorch.nn)
+VulkaNN Neural Network Library (vulkann.nn)
 """
 
 import math
@@ -8,7 +8,7 @@ from typing import List, Tuple, Dict, Optional, Union, Iterator
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
-import vultorch
+import vulkann
 from ..tensor import Tensor, Device, resolve_device, _check_same_device
 from ..autograd import is_grad_enabled, no_grad, Node
 
@@ -215,11 +215,11 @@ class Linear(Module):
 
         # Kaiming uniform initialization
         bound = 1.0 / math.sqrt(in_features)
-        w = vultorch.empty((out_features, in_features), device=dev).uniform_(-bound, bound)
+        w = vulkann.empty((out_features, in_features), device=dev).uniform_(-bound, bound)
         self.weight = Parameter(w, requires_grad=True)
 
         if bias:
-            b = vultorch.empty((out_features,), device=dev).uniform_(-bound, bound)
+            b = vulkann.empty((out_features,), device=dev).uniform_(-bound, bound)
             self.bias = Parameter(b, requires_grad=True)
         else:
             self.bias = None
@@ -341,11 +341,11 @@ class Conv2d(Module):
         # Kaiming init
         c_in_per_g = in_channels // self.groups
         k = 1.0 / math.sqrt(c_in_per_g * self.kH * self.kW)
-        w = vultorch.empty((out_channels, c_in_per_g, self.kH, self.kW), device=dev).uniform_(-k, k)
+        w = vulkann.empty((out_channels, c_in_per_g, self.kH, self.kW), device=dev).uniform_(-k, k)
         self.weight = Parameter(w, requires_grad=True)
 
         if bias:
-            b = vultorch.empty((out_channels,), device=dev).uniform_(-k, k)
+            b = vulkann.empty((out_channels,), device=dev).uniform_(-k, k)
             self.bias = Parameter(b, requires_grad=True)
         else:
             self.bias = None
@@ -468,13 +468,13 @@ class ConvTranspose2d(Module):
         dev = resolve_device(device)
 
         k = 1.0 / math.sqrt(out_channels * self.kH * self.kW)
-        w = vultorch.empty((in_channels, out_channels, self.kH, self.kW), device=dev).uniform_(
+        w = vulkann.empty((in_channels, out_channels, self.kH, self.kW), device=dev).uniform_(
             -k, k
         )
         self.weight = Parameter(w, requires_grad=True)
 
         if bias:
-            b = vultorch.empty((out_channels,), device=dev).uniform_(-k, k)
+            b = vulkann.empty((out_channels,), device=dev).uniform_(-k, k)
             self.bias = Parameter(b, requires_grad=True)
         else:
             self.bias = None
@@ -687,10 +687,10 @@ class LayerNorm(Module):
 
         if elementwise_affine:
             self.weight = Parameter(
-                vultorch.ones(self.normalized_shape, device=dev), requires_grad=True
+                vulkann.ones(self.normalized_shape, device=dev), requires_grad=True
             )
             self.bias = Parameter(
-                vultorch.zeros(self.normalized_shape, device=dev), requires_grad=True
+                vulkann.zeros(self.normalized_shape, device=dev), requires_grad=True
             )
         else:
             self.weight = None
@@ -761,7 +761,7 @@ class RMSNorm(Module):
 
         if elementwise_affine:
             self.weight = Parameter(
-                vultorch.ones(self.normalized_shape, device=dev), requires_grad=True
+                vulkann.ones(self.normalized_shape, device=dev), requires_grad=True
             )
         else:
             self.weight = None
@@ -824,15 +824,15 @@ class _BatchNormBase(Module):
         dev = resolve_device(device)
 
         if affine:
-            self.weight = Parameter(vultorch.ones((num_features,), device=dev), requires_grad=True)
-            self.bias = Parameter(vultorch.zeros((num_features,), device=dev), requires_grad=True)
+            self.weight = Parameter(vulkann.ones((num_features,), device=dev), requires_grad=True)
+            self.bias = Parameter(vulkann.zeros((num_features,), device=dev), requires_grad=True)
         else:
             self.weight = None
             self.bias = None
 
         if track_running_stats:
-            self.register_buffer("running_mean", vultorch.zeros((num_features,), device=dev))
-            self.register_buffer("running_var", vultorch.ones((num_features,), device=dev))
+            self.register_buffer("running_mean", vulkann.zeros((num_features,), device=dev))
+            self.register_buffer("running_var", vulkann.ones((num_features,), device=dev))
         else:
             self.running_mean = None
             self.running_var = None
@@ -918,8 +918,8 @@ class GroupNorm(Module):
         dev = resolve_device(device)
 
         if affine:
-            self.weight = Parameter(vultorch.ones((num_channels,), device=dev), requires_grad=True)
-            self.bias = Parameter(vultorch.zeros((num_channels,), device=dev), requires_grad=True)
+            self.weight = Parameter(vulkann.ones((num_channels,), device=dev), requires_grad=True)
+            self.bias = Parameter(vulkann.zeros((num_channels,), device=dev), requires_grad=True)
         else:
             self.weight = None
             self.bias = None
@@ -977,11 +977,11 @@ class Dropout(Module):
         if not self.training or self.p == 0.0:
             return x
 
-        seed, offset = vultorch._next_philox_state()
+        seed, offset = vulkann._next_philox_state()
         inv_keep = 1.0 / (1.0 - self.p)
         req_grad = x.requires_grad and is_grad_enabled()
 
-        out = vultorch.empty(x.shape, device=x.device, requires_grad=req_grad)
+        out = vulkann.empty(x.shape, device=x.device, requires_grad=req_grad)
         out._native.random_philox_(2, self.p, inv_keep, seed, offset, x.contiguous()._native)
 
         if req_grad:
@@ -990,7 +990,7 @@ class Dropout(Module):
             dev = x.device
 
             def dropout_backward(g: Tensor):
-                gin = vultorch.empty(g.shape, device=dev)
+                gin = vulkann.empty(g.shape, device=dev)
                 gin._native.random_philox_(2, p_val, inv_keep, seed, offset, g.contiguous()._native)
                 return gin
 
@@ -1012,20 +1012,20 @@ class Embedding(Module):
         self.padding_idx = -1 if padding_idx is None else int(padding_idx)
         dev = resolve_device(device)
         self.weight = Parameter(
-            vultorch.randn(num_embeddings, embedding_dim, device=dev),
+            vulkann.randn(num_embeddings, embedding_dim, device=dev),
             requires_grad=True,
         )
         if padding_idx is not None and 0 <= self.padding_idx < num_embeddings:
             with no_grad():
                 p_idx = self.padding_idx
-                zero_row = vultorch.zeros((1, embedding_dim), device=dev)
+                zero_row = vulkann.zeros((1, embedding_dim), device=dev)
                 parts = []
                 if p_idx > 0:
                     parts.append(self.weight[:p_idx])
                 parts.append(zero_row)
                 if p_idx + 1 < num_embeddings:
                     parts.append(self.weight[p_idx + 1 :])
-                self.weight.copy_(vultorch.cat(parts, dim=0, device=dev))
+                self.weight.copy_(vulkann.cat(parts, dim=0, device=dev))
 
     def forward(self, indices: Tensor) -> Tensor:
         if indices.device != self.weight.device:
@@ -1127,14 +1127,14 @@ class _SnakeBase(Module):
         dev = resolve_device(device)
 
         init_val = math.log(a) if alpha_logscale else float(a)
-        alpha_t = vultorch.full((in_features,), init_val, device=dev)
+        alpha_t = vulkann.full((in_features,), init_val, device=dev)
         if trainable:
             self.alpha = Parameter(alpha_t, requires_grad=True)
         else:
             self.register_buffer("alpha", alpha_t)
 
         if self.has_beta:
-            beta_t = vultorch.full((in_features,), init_val, device=dev)
+            beta_t = vulkann.full((in_features,), init_val, device=dev)
             if trainable:
                 self.beta = Parameter(beta_t, requires_grad=True)
             else:
@@ -1143,7 +1143,7 @@ class _SnakeBase(Module):
             self.beta = None
 
         if self.has_gamma:
-            gamma_t = vultorch.full((in_features,), float(init_gamma), device=dev)
+            gamma_t = vulkann.full((in_features,), float(init_gamma), device=dev)
             if trainable:
                 self.gamma = Parameter(gamma_t, requires_grad=True)
             else:
@@ -1456,8 +1456,8 @@ class Mamba(Module):
 
         # Initialize A_log = log(1..d_state) repeated across d_inner
         a_init = np.tile(np.arange(1, d_state + 1, dtype=np.float32), (self.d_inner, 1))
-        self.A_log = Parameter(vultorch.tensor(np.log(a_init), device=dev), requires_grad=True)
-        self.D = Parameter(vultorch.ones((self.d_inner,), device=dev), requires_grad=True)
+        self.A_log = Parameter(vulkann.tensor(np.log(a_init), device=dev), requires_grad=True)
+        self.D = Parameter(vulkann.ones((self.d_inner,), device=dev), requires_grad=True)
         self.out_proj = Linear(self.d_inner, d_model, bias=bias, device=dev)
 
     def forward(self, hidden_states: Tensor) -> Tensor:
@@ -1522,8 +1522,8 @@ class RotaryEmbedding(Module):
         inv_freq = 1.0 / (self.base ** (np.arange(0, dim, 2, dtype=np.float32) / float(dim)))
         t = np.arange(max_position_embeddings, dtype=np.float32)
         freqs = np.outer(t, inv_freq).astype(np.float32)  # [max_pos, dim // 2]
-        self.register_buffer("cos_cached", vultorch.tensor(np.cos(freqs), device=dev))
-        self.register_buffer("sin_cached", vultorch.tensor(np.sin(freqs), device=dev))
+        self.register_buffer("cos_cached", vulkann.tensor(np.cos(freqs), device=dev))
+        self.register_buffer("sin_cached", vulkann.tensor(np.sin(freqs), device=dev))
 
     def get_cos_sin(self, seq_len: int, device=None) -> Tuple[Tensor, Tensor]:
         cos = self.cos_cached[:seq_len]
@@ -1683,15 +1683,15 @@ class QuantizedLinear(Module):
         words_per_row = in_features // pack_factor
         self.register_buffer(
             "qweight",
-            vultorch.zeros((out_features, words_per_row), device=dev, dtype=vultorch.int32),
+            vulkann.zeros((out_features, words_per_row), device=dev, dtype=vulkann.int32),
         )
         self.register_buffer(
             "scales",
-            vultorch.ones((out_features, self.num_groups), device=dev, dtype=vultorch.float32),
+            vulkann.ones((out_features, self.num_groups), device=dev, dtype=vulkann.float32),
         )
         if bias:
             self.register_buffer(
-                "bias", vultorch.zeros((out_features,), device=dev, dtype=vultorch.float32)
+                "bias", vulkann.zeros((out_features,), device=dev, dtype=vulkann.float32)
             )
         else:
             self.bias = None
@@ -1719,7 +1719,7 @@ class QuantizedLinear(Module):
         q_mod.qweight.copy_(Tensor._from_native(qw_nat, dev, False))
         q_mod.scales.copy_(Tensor._from_native(sc_nat, dev, False))
         if linear.bias is not None and q_mod.bias is not None:
-            q_mod.bias.copy_(linear.bias.detach().to(vultorch.float32))
+            q_mod.bias.copy_(linear.bias.detach().to(vulkann.float32))
         return q_mod
 
     def forward(self, x: Tensor) -> Tensor:
@@ -1978,11 +1978,11 @@ class RNNCell(Module):
         self.input_size = input_size
         self.hidden_size = hidden_size
         self.nonlinearity = nonlinearity
-        self.weight_ih = Parameter(vultorch.empty(hidden_size, input_size))
-        self.weight_hh = Parameter(vultorch.empty(hidden_size, hidden_size))
+        self.weight_ih = Parameter(vulkann.empty(hidden_size, input_size))
+        self.weight_hh = Parameter(vulkann.empty(hidden_size, hidden_size))
         if bias:
-            self.bias_ih = Parameter(vultorch.zeros(hidden_size))
-            self.bias_hh = Parameter(vultorch.zeros(hidden_size))
+            self.bias_ih = Parameter(vulkann.zeros(hidden_size))
+            self.bias_hh = Parameter(vulkann.zeros(hidden_size))
         else:
             self.bias_ih = None
             self.bias_hh = None
@@ -1995,7 +1995,7 @@ class RNNCell(Module):
 
     def forward(self, input: Tensor, hx: Optional[Tensor] = None) -> Tensor:
         if hx is None:
-            hx = vultorch.zeros(
+            hx = vulkann.zeros(
                 input.shape[0], self.hidden_size, device=input.device, dtype=input.dtype
             )
         gate = input @ self.weight_ih.t() + hx @ self.weight_hh.t()
@@ -2009,11 +2009,11 @@ class LSTMCell(Module):
         super().__init__()
         self.input_size = input_size
         self.hidden_size = hidden_size
-        self.weight_ih = Parameter(vultorch.empty(4 * hidden_size, input_size))
-        self.weight_hh = Parameter(vultorch.empty(4 * hidden_size, hidden_size))
+        self.weight_ih = Parameter(vulkann.empty(4 * hidden_size, input_size))
+        self.weight_hh = Parameter(vulkann.empty(4 * hidden_size, hidden_size))
         if bias:
-            self.bias_ih = Parameter(vultorch.zeros(4 * hidden_size))
-            self.bias_hh = Parameter(vultorch.zeros(4 * hidden_size))
+            self.bias_ih = Parameter(vulkann.zeros(4 * hidden_size))
+            self.bias_hh = Parameter(vulkann.zeros(4 * hidden_size))
         else:
             self.bias_ih = None
             self.bias_hh = None
@@ -2028,10 +2028,10 @@ class LSTMCell(Module):
         self, input: Tensor, hx: Optional[Tuple[Tensor, Tensor]] = None
     ) -> Tuple[Tensor, Tensor]:
         if hx is None:
-            h = vultorch.zeros(
+            h = vulkann.zeros(
                 input.shape[0], self.hidden_size, device=input.device, dtype=input.dtype
             )
-            c = vultorch.zeros(
+            c = vulkann.zeros(
                 input.shape[0], self.hidden_size, device=input.device, dtype=input.dtype
             )
         else:
@@ -2054,11 +2054,11 @@ class GRUCell(Module):
         super().__init__()
         self.input_size = input_size
         self.hidden_size = hidden_size
-        self.weight_ih = Parameter(vultorch.empty(3 * hidden_size, input_size))
-        self.weight_hh = Parameter(vultorch.empty(3 * hidden_size, hidden_size))
+        self.weight_ih = Parameter(vulkann.empty(3 * hidden_size, input_size))
+        self.weight_hh = Parameter(vulkann.empty(3 * hidden_size, hidden_size))
         if bias:
-            self.bias_ih = Parameter(vultorch.zeros(3 * hidden_size))
-            self.bias_hh = Parameter(vultorch.zeros(3 * hidden_size))
+            self.bias_ih = Parameter(vulkann.zeros(3 * hidden_size))
+            self.bias_hh = Parameter(vulkann.zeros(3 * hidden_size))
         else:
             self.bias_ih = None
             self.bias_hh = None
@@ -2071,7 +2071,7 @@ class GRUCell(Module):
 
     def forward(self, input: Tensor, hx: Optional[Tensor] = None) -> Tensor:
         if hx is None:
-            hx = vultorch.zeros(
+            hx = vulkann.zeros(
                 input.shape[0], self.hidden_size, device=input.device, dtype=input.dtype
             )
         H = self.hidden_size
@@ -2116,14 +2116,14 @@ class LSTM(Module):
             input = input.transpose(0, 1)
         seq_len, batch_size, _ = input.shape
         if hx is None:
-            h_0 = vultorch.zeros(
+            h_0 = vulkann.zeros(
                 self.num_layers,
                 batch_size,
                 self.hidden_size,
                 device=input.device,
                 dtype=input.dtype,
             )
-            c_0 = vultorch.zeros(
+            c_0 = vulkann.zeros(
                 self.num_layers,
                 batch_size,
                 self.hidden_size,
@@ -2144,15 +2144,15 @@ class LSTM(Module):
             for t in range(seq_len):
                 layer_h, layer_c = cell(cur_input[t], (layer_h, layer_c))
                 step_outputs.append(layer_h.unsqueeze(0))
-            cur_input = vultorch.cat(step_outputs, dim=0)
+            cur_input = vulkann.cat(step_outputs, dim=0)
             h_out_layers.append(layer_h.unsqueeze(0))
             c_out_layers.append(layer_c.unsqueeze(0))
 
         out = cur_input
         if self.batch_first:
             out = out.transpose(0, 1)
-        h_n = vultorch.cat(h_out_layers, dim=0)
-        c_n = vultorch.cat(c_out_layers, dim=0)
+        h_n = vulkann.cat(h_out_layers, dim=0)
+        c_n = vulkann.cat(c_out_layers, dim=0)
         return out, (h_n, c_n)
 
 
@@ -2182,7 +2182,7 @@ class GRU(Module):
             input = input.transpose(0, 1)
         seq_len, batch_size, _ = input.shape
         if hx is None:
-            h_0 = vultorch.zeros(
+            h_0 = vulkann.zeros(
                 self.num_layers,
                 batch_size,
                 self.hidden_size,
@@ -2200,13 +2200,13 @@ class GRU(Module):
             for t in range(seq_len):
                 layer_h = cell(cur_input[t], layer_h)
                 step_outputs.append(layer_h.unsqueeze(0))
-            cur_input = vultorch.cat(step_outputs, dim=0)
+            cur_input = vulkann.cat(step_outputs, dim=0)
             h_out_layers.append(layer_h.unsqueeze(0))
 
         out = cur_input
         if self.batch_first:
             out = out.transpose(0, 1)
-        h_n = vultorch.cat(h_out_layers, dim=0)
+        h_n = vulkann.cat(h_out_layers, dim=0)
         return out, h_n
 
 
@@ -2284,7 +2284,7 @@ class MultiGPU(Module):
                 and str(device_ids[0]).lower() == "all"
             )
         ):
-            count = vultorch.vulkan.device_count()
+            count = vulkann.vulkan.device_count()
             resolved_ids = [f"vk:{i}" for i in range(count)] if count > 0 else ["cpu"]
         elif isinstance(device_ids, str):
             resolved_ids = [device_ids]
@@ -2329,7 +2329,7 @@ class MultiGPU(Module):
             return splits
 
         if self.device_weights is not None:
-            return vultorch.vulkan.compute_split_sizes(
+            return vulkann.vulkan.compute_split_sizes(
                 batch_size, self.device_ids, weights=self.device_weights
             )
 
@@ -2343,15 +2343,15 @@ class MultiGPU(Module):
             total_w = sum(dynamic_weights)
             if total_w > 0:
                 norm_w = [w / total_w for w in dynamic_weights]
-                return vultorch.vulkan.compute_split_sizes(
+                return vulkann.vulkan.compute_split_sizes(
                     batch_size, self.device_ids, weights=norm_w
                 )
 
         if self.balance in (True, "tflops", "auto"):
-            return vultorch.vulkan.compute_split_sizes(batch_size, self.device_ids)
+            return vulkann.vulkan.compute_split_sizes(batch_size, self.device_ids)
         # Equal split fallback (balance=False or balance="equal")
         equal_w = [1.0] * n_devs
-        return vultorch.vulkan.compute_split_sizes(batch_size, self.device_ids, weights=equal_w)
+        return vulkann.vulkan.compute_split_sizes(batch_size, self.device_ids, weights=equal_w)
 
     def sync_parameters(self):
         """Copies master module parameters and buffers to all created replicas."""
@@ -2427,7 +2427,7 @@ class MultiGPU(Module):
     def _gather_outputs(outputs: List, target_device):
         first = outputs[0]
         if isinstance(first, Tensor):
-            return vultorch.cat(outputs, dim=0, device=target_device)
+            return vulkann.cat(outputs, dim=0, device=target_device)
         if isinstance(first, tuple):
             gathered = tuple(
                 DataParallel._gather_outputs([o[i] for o in outputs], target_device)
@@ -2510,7 +2510,7 @@ class MultiGPU(Module):
             out = rep(*chunk_inputs, **chunk_kwargs)
             # Sync device to measure true completion time
             if dev_id.startswith("vk"):
-                vultorch.vulkan.synchronize(dev_id)
+                vulkann.vulkan.synchronize(dev_id)
             t_elapsed = max(time.perf_counter() - t_start, 1e-6)
             return out, (dev_id, end - start, t_elapsed)
 

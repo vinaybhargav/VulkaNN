@@ -12,8 +12,8 @@ import struct
 import argparse
 import numpy as np
 
-import vultorch as torch
-from vultorch.utils.range_coder import RangeCoder
+import vulkann as torch
+from vulkann.utils.range_coder import RangeCoder
 
 try:
     from .model_qat import UniversalQATTransformer

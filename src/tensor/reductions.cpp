@@ -1,6 +1,6 @@
 #include "tensor/tensor_internal.hpp"
 
-namespace vultorch
+namespace vulkann
 {
 
 std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
@@ -469,4 +469,4 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
     return (target_dt == ScalarType::Float32) ? out_f : out_f->cast(target_dt);
 }
 
-} // namespace vultorch
+} // namespace vulkann

@@ -4,11 +4,11 @@ Phase 4 Verification Suite:
       including causal & non-causal masks, GQA (`H_q=8, H_kv=2`), memory & speedup gate at S=2048.
 - 4.2 Fused `RoPE` (`nn.RotaryEmbedding`, `F.apply_rotary_pos_emb`), `SwiGLU`/`GeGLU`, and
       Slang GEMM `IEpilogue` specializations (`ReLUEpilogue`, `GELUEpilogue`, `SiLUEpilogue`).
-- 4.3 Automatic Mixed Precision (`vultorch.amp.autocast`, `GradScaler`) and Weight-Only
+- 4.3 Automatic Mixed Precision (`vulkann.amp.autocast`, `GradScaler`) and Weight-Only
       `int4`/`int8` `nn.QuantizedLinear` (including `Linear(4096, 4096)` on 2 GB MX450).
 - 4.4 Zero-Boilerplate Ergonomics (`nn.MultiGPU(model, device_ids=['all'])`, `model.multi_gpu(['all'])`
-      with automatic backward gradient reduction, `vultorch.quantize(model, bits=4)`,
-      `vultorch.set_default_device`, `with vultorch.device(...)`, `DataLoader`, and actionable
+      with automatic backward gradient reduction, `vulkann.quantize(model, bits=4)`,
+      `vulkann.set_default_device`, `with vulkann.device(...)`, `DataLoader`, and actionable
       device mismatch error messages).
 """
 
@@ -17,11 +17,11 @@ import time
 import numpy as np
 import pytest
 
-import vultorch as torch
-import vultorch.nn as nn
-import vultorch.nn.functional as F
-import vultorch.optim as optim
-from vultorch.utils.data import TensorDataset, DataLoader
+import vulkann as torch
+import vulkann.nn as nn
+import vulkann.nn.functional as F
+import vulkann.optim as optim
+from vulkann.utils.data import TensorDataset, DataLoader
 
 
 DEVICES = ["cpu"] + [f"vk:{i}" for i in range(torch.vulkan.device_count())]

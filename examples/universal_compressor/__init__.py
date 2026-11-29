@@ -1,1 +1,1 @@
-"""Universal Neural Text Compressor Example Project using VulTorch."""
+"""Universal Neural Text Compressor Example Project using VulkaNN."""

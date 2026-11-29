@@ -3,8 +3,8 @@ Example 06: Quantized Inference
 In-Place int4 / int8 Weight Quantization on Vulkan.
 """
 
-import vultorch as torch
-import vultorch.nn as nn
+import vulkann as torch
+import vulkann.nn as nn
 
 
 def main():

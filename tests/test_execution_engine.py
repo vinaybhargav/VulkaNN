@@ -9,7 +9,7 @@ import threading
 import numpy as np
 import pytest
 
-import vultorch as torch
+import vulkann as torch
 
 GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
 HAS_GPU = bool(GPU_DEVICES)
@@ -152,8 +152,8 @@ def test_cross_device_transfer_is_ordered():
 @pytest.mark.skipif(not HAS_GPU, reason="requires a Vulkan device")
 def test_train_step_with_batched_backward():
     """End-to-end: many dispatches with a host read only at the end."""
-    import vultorch.nn as nn
-    import vultorch.optim as optim
+    import vulkann.nn as nn
+    import vulkann.optim as optim
 
     model = nn.Sequential(nn.Linear(16, 16), nn.ReLU(), nn.Linear(16, 4)).to("vk:0")
     opt = optim.SGD(model.parameters(), lr=0.1)
