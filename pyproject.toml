@@ -37,10 +37,10 @@ keywords = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/vinayb/VulkaNN"
-Documentation = "https://github.com/vinayb/VulkaNN/blob/main/README.md"
-Repository = "https://github.com/vinayb/VulkaNN.git"
-Issues = "https://github.com/vinayb/VulkaNN/issues"
+Homepage = "https://github.com/vinaybhargav/VulkaNN"
+Documentation = "https://github.com/vinaybhargav/VulkaNN/blob/main/README.md"
+Repository = "https://github.com/vinaybhargav/VulkaNN.git"
+Issues = "https://github.com/vinaybhargav/VulkaNN/issues"
 
 [tool.scikit-build]
 # The wheel layout is defined solely by CMakeLists.txt install() rules. Copying
@@ -49,6 +49,7 @@ Issues = "https://github.com/vinayb/VulkaNN/issues"
 # wheel.exclude applies to CMake-installed files too, so it cannot be used to
 # separate the two.
 wheel.packages = []
+sdist.exclude = ["benchmarks/data", "assets", "bin"]
 build-dir = "build/{wheel_tag}"
 cmake.version = ">=3.18"
 
