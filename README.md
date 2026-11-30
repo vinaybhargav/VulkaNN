@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>Break free from proprietary CUDA lock-in. Train and deploy neural networks natively on any GPU via 100% Khronos Vulkan compute & Slang shaders.</strong>
+  <strong>One open standard for every GPU. Train and deploy deep learning natively on any hardware via 100% Khronos Vulkan compute & Slang shaders.</strong>
 </p>
 
 <p align="center">
@@ -22,10 +22,10 @@
 
 ## 🚀 Why VulkaNN?
 
-Modern deep learning frameworks have locked developers into vendor-specific hardware stacks (CUDA, cuDNN, ROCm). **VulkaNN** is built from first principles on pure **Khronos Vulkan 1.2+** and **Slang** compute shaders:
+**VulkaNN** brings deep learning to every GPU through open standards. Built from first principles on pure **Khronos Vulkan 1.2+** and **Slang** compute shaders, it gives you:
 
 - **100% Multi-Vendor Parity:** Runs seamlessly on NVIDIA, AMD, Intel (Arc & Iris Xe integrated), Apple Silicon (MoltenVK), Qualcomm Adreno, ARM Mali, and Raspberry Pi 5.
-- **Zero CUDA / Zero ROCm:** Never requires proprietary driver toolchains or CUDA runtimes.
+- **Zero CUDA / Zero ROCm:** No proprietary SDKs to install. CUDA and ROCm had their time — now it's Vulkan's time. VulkaNN runs on the Khronos Vulkan drivers already built into every modern GPU.
 - **Zero `.numpy()` in Compute Kernels:** Pure GPU tensor math, forward/backward autograd, optimizer updates, and loss evaluations execute directly on GPU buffers.
 - **PyTorch 1:1 API Parity:** Drop-in replacement for PyTorch tensors, autograd, `nn.Module`, optimizers, learning rate schedulers, mixed precision, and initialization.
 - **Heterogeneous Multi-GPU:** Combine integrated GPUs (e.g. Intel Iris Xe) and discrete GPUs (e.g. NVIDIA RTX) in a single balanced training loop with dynamic latency-aware work distribution.

@@ -35,6 +35,38 @@ Every `0.Y.x` point release must satisfy **all six** invariants before tagging o
 
 ---
 
+## Naming Reconciliation: Historical "Phase 1–7" ≡ Shipped `v0.1.0`
+
+The `v0.1.0` baseline was originally developed and validated under an internal
+**"Phase 1–7"** milestone naming. Those phase labels survive only in historical
+test filenames (`tests/test_phaseN_*.py`) and in a few test docstrings; they are
+**not** part of the public release scheme and carry **no** forward-looking
+meaning. From `v0.2` onward, every release and its gate uses the `0.Y.x`
+point-release naming defined in this document (`tests/test_v0Yx_*.py`).
+
+The mapping between the two schemes is one-directional and fixed — the phases
+enumerate the *completed* `v0.1.0` feature surface, and `0.2.x` begins *after*
+them:
+
+| Historical Phase | Feature Area | `v0.1.0` Test File(s) |
+| :--- | :--- | :--- |
+| **Phase 1** | GPU core ops: pooling, embedding, fused `LayerNorm`/`RMSNorm`, fused `SGD`, Philox PRNG, dropout | `test_phase1_gpu_ops.py`, `test_correctness_regressions.py` |
+| **Phase 2** | Zero-copy strided views, multi-dtype system, `fp16` GEMM, 2-level arena + staging ring | `test_phase2_views_dtypes_arena.py` |
+| **Phase 3.1–3.2** | Indexing (`where`, `gather`, `scatter*`) & manipulation (`cat`, `pad`, `tril`, `flip`, `roll`) | `test_indexing_and_manip.py` |
+| **Phase 3.3** | Reductions & scans (`argmax`, `cumsum`, `sort`, `topk`) | `test_scan_sort.py` |
+| **Phase 3.4** | `Conv2d`/`Conv1d`/`ConvTranspose2d`, `BatchNorm`, `GroupNorm`, ResNet-18 | `test_phase3_conv_norm_resnet.py` |
+| **Phase 4** | FlashAttention-2, `RoPE`, `SwiGLU`, AMP + `GradScaler`, weight-only `int4`/`int8`, `MultiGPU` ergonomics | `test_phase4_transformers_amp_quant.py` |
+| **Phase 5** | Reverse-mode autograd, `@vulkann.compile` (`VulkanGraph`), cross-device parity | `test_phase5_autograd.py`, `test_phase5_graph.py`, `test_phase5_parity.py` |
+| **Phase 6** | Contractions/`linalg`, `nn.init`, model zoo, `VkPipelineCache` persistence, LR schedulers, `.safetensors` | `test_phase6_contractions_linalg.py`, `test_phase6_models_init.py`, `test_phase6_modern_vulkan.py`, `test_phase6_schedulers_safetensors.py` |
+| **Phase 7** | Cookbook/examples smoke (`examples/01`–`06`) | `test_phase7_cookbook_smoke.py` |
+
+**Convention going forward:** do **not** introduce new `phaseN` labels. New work
+targets a `0.Y.x` release and lands with a `tests/test_v0Yx_*.py` gate as
+specified below. The historical `test_phaseN_*.py` files remain as regression
+coverage for the `v0.1.0` baseline and are intentionally not renamed.
+
+---
+
 ## Series `0.2.x` — C++20 Negative-Abstraction Refactor, Zero-Dep Core, C++20 Autograd, `vulkann.debug` & JIT Fusion
 
 ```mermaid

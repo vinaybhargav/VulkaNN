@@ -1940,7 +1940,7 @@ class Tensor:
         return out
 
     # ------------------------------------------------------------------------
-    # Phase 3.1 & 3.2: Indexing, Conditional, Pad, Tril/Triu, Flip, Roll, Repeat
+    # Indexing, Conditional, Pad, Tril/Triu, Flip, Roll, Repeat
     # ------------------------------------------------------------------------
 
     def where(self, condition: "Tensor", other) -> "Tensor":
@@ -2182,7 +2182,7 @@ class Tensor:
         return x.expand(*exp_shape).contiguous().reshape(*out_shape)
 
     # ------------------------------------------------------------------------
-    # Phase 3.3: Extended Reductions, Prefix Scans, Sort / Top-K
+    # Extended Reductions, Prefix Scans, Sort / Top-K
     # ------------------------------------------------------------------------
 
     def argmax(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
