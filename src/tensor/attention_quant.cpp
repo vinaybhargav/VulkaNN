@@ -7,8 +7,8 @@ namespace vulkann
 // Phase 4: FlashAttention-2, RoPE, SwiGLU/GeGLU, QuantizedLinear, AMP Check
 // ============================================================================
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
-NativeTensor::flash_attention(std::shared_ptr<NativeTensor> K, std::shared_ptr<NativeTensor> V,
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::flash_attention(IntrusivePtr<NativeTensor> K, IntrusivePtr<NativeTensor> V,
                               bool is_causal, float scale)
 {
     if (shape.size() != 4 || K->shape.size() != 4 || V->shape.size() != 4)
@@ -46,11 +46,10 @@ NativeTensor::flash_attention(std::shared_ptr<NativeTensor> K, std::shared_ptr<N
 
     const float eff_scale = (scale > 0.0f) ? scale : (1.0f / std::sqrt(static_cast<float>(D_sz)));
 
-    auto out = std::make_shared<NativeTensor>(q_c->shape, device_id, ScalarType::Float32);
-    auto lse = std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(B_sz),
-                                                                   static_cast<int64_t>(H_q),
-                                                                   static_cast<int64_t>(S_q)},
-                                              device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(q_c->shape, device_id, ScalarType::Float32);
+    auto lse = make_intrusive<NativeTensor>(
+        ShapeVec{static_cast<int64_t>(B_sz), static_cast<int64_t>(H_q), static_cast<int64_t>(S_q)},
+        device_id, ScalarType::Float32);
 
     if (out->numel == 0)
     {
@@ -130,13 +129,11 @@ NativeTensor::flash_attention(std::shared_ptr<NativeTensor> K, std::shared_ptr<N
     return {(orig_dt == ScalarType::Float32) ? out : out->cast(orig_dt), lse};
 }
 
-std::tuple<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>>
-NativeTensor::flash_attention_backward(std::shared_ptr<NativeTensor> grad_out,
-                                       std::shared_ptr<NativeTensor> K,
-                                       std::shared_ptr<NativeTensor> V,
-                                       std::shared_ptr<NativeTensor> O,
-                                       std::shared_ptr<NativeTensor> L, bool is_causal, float scale)
+std::tuple<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::flash_attention_backward(IntrusivePtr<NativeTensor> grad_out,
+                                       IntrusivePtr<NativeTensor> K, IntrusivePtr<NativeTensor> V,
+                                       IntrusivePtr<NativeTensor> O, IntrusivePtr<NativeTensor> L,
+                                       bool is_causal, float scale)
 {
     const ScalarType orig_dt = dtype;
     auto q_c = (dtype == ScalarType::Float32) ? force_contiguous()
@@ -161,12 +158,12 @@ NativeTensor::flash_attention_backward(std::shared_ptr<NativeTensor> grad_out,
     const uint32_t S_k = static_cast<uint32_t>(k_c->shape[2]);
     const float eff_scale = (scale > 0.0f) ? scale : (1.0f / std::sqrt(static_cast<float>(D_sz)));
 
-    auto dQ = std::make_shared<NativeTensor>(q_c->shape, device_id, ScalarType::Float32);
+    auto dQ = make_intrusive<NativeTensor>(q_c->shape, device_id, ScalarType::Float32);
 
     if (device_id == -1)
     {
-        auto dK = std::make_shared<NativeTensor>(k_c->shape, -1, ScalarType::Float32);
-        auto dV = std::make_shared<NativeTensor>(v_c->shape, -1, ScalarType::Float32);
+        auto dK = make_intrusive<NativeTensor>(k_c->shape, -1, ScalarType::Float32);
+        auto dV = make_intrusive<NativeTensor>(v_c->shape, -1, ScalarType::Float32);
         const float *qp = q_c->cpu_f32();
         const float *kp = k_c->cpu_f32();
         const float *vp = v_c->cpu_f32();
@@ -244,7 +241,7 @@ NativeTensor::flash_attention_backward(std::shared_ptr<NativeTensor> grad_out,
         float scale;
     } pc{B_sz, H_q, H_kv, S_q, S_k, D_sz, is_causal ? 1u : 0u, eff_scale};
 
-    auto delta = std::make_shared<NativeTensor>(l_c->shape, device_id, ScalarType::Float32);
+    auto delta = make_intrusive<NativeTensor>(l_c->shape, device_id, ScalarType::Float32);
     const uint32_t prep_gx = (B_sz * H_q * S_q + 255u) / 256u;
     VulkanPipelineManager::instance().dispatch(
         device_id, "flash_attention_backward_prep",
@@ -260,10 +257,10 @@ NativeTensor::flash_attention_backward(std::shared_ptr<NativeTensor> grad_out,
                                                 dQ->gpu_buf(), dQ->gpu_buf(), dQ->gpu_buf()},
                                                &pc, sizeof(pc), dq_gx, gy, 1u);
 
-    std::vector<int64_t> dkv_hq_shape = {static_cast<int64_t>(B_sz), static_cast<int64_t>(H_q),
-                                         static_cast<int64_t>(S_k), static_cast<int64_t>(D_sz)};
-    auto dK_hq = std::make_shared<NativeTensor>(dkv_hq_shape, device_id, ScalarType::Float32);
-    auto dV_hq = std::make_shared<NativeTensor>(dkv_hq_shape, device_id, ScalarType::Float32);
+    ShapeVec dkv_hq_shape = {static_cast<int64_t>(B_sz), static_cast<int64_t>(H_q),
+                             static_cast<int64_t>(S_k), static_cast<int64_t>(D_sz)};
+    auto dK_hq = make_intrusive<NativeTensor>(dkv_hq_shape, device_id, ScalarType::Float32);
+    auto dV_hq = make_intrusive<NativeTensor>(dkv_hq_shape, device_id, ScalarType::Float32);
 
     const uint32_t dkv_gx = (S_k + 63u) / 64u;
     VulkanPipelineManager::instance().dispatch(device_id, "flash_attention_backward_dkv",
@@ -272,14 +269,14 @@ NativeTensor::flash_attention_backward(std::shared_ptr<NativeTensor> grad_out,
                                                 dQ->gpu_buf(), dK_hq->gpu_buf(), dV_hq->gpu_buf()},
                                                &pc, sizeof(pc), dkv_gx, gy, 1u);
 
-    std::shared_ptr<NativeTensor> dK = dK_hq;
-    std::shared_ptr<NativeTensor> dV = dV_hq;
+    IntrusivePtr<NativeTensor> dK = dK_hq;
+    IntrusivePtr<NativeTensor> dV = dV_hq;
     if (H_q != H_kv)
     {
         const int64_t group_ratio = static_cast<int64_t>(H_q / H_kv);
-        std::vector<int64_t> grouped_shape = {
-            static_cast<int64_t>(B_sz), static_cast<int64_t>(H_kv), group_ratio,
-            static_cast<int64_t>(S_k), static_cast<int64_t>(D_sz)};
+        ShapeVec grouped_shape = {static_cast<int64_t>(B_sz), static_cast<int64_t>(H_kv),
+                                  group_ratio, static_cast<int64_t>(S_k),
+                                  static_cast<int64_t>(D_sz)};
         dK = dK_hq->reshape_view(grouped_shape)->reduce_sum(2, false);
         dV = dV_hq->reshape_view(grouped_shape)->reduce_sum(2, false);
     }
@@ -291,9 +288,9 @@ NativeTensor::flash_attention_backward(std::shared_ptr<NativeTensor> grad_out,
     return {dQ, dK, dV};
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::rope(std::shared_ptr<NativeTensor> cos_t,
-                                                 std::shared_ptr<NativeTensor> sin_t,
-                                                 uint32_t seq_dim, bool is_backward)
+IntrusivePtr<NativeTensor> NativeTensor::rope(IntrusivePtr<NativeTensor> cos_t,
+                                              IntrusivePtr<NativeTensor> sin_t, uint32_t seq_dim,
+                                              bool is_backward)
 {
     if (shape.size() != 4)
     {
@@ -323,7 +320,7 @@ std::shared_ptr<NativeTensor> NativeTensor::rope(std::shared_ptr<NativeTensor> c
         throw std::runtime_error("rope: cos/sin last dimension must be D/2 or D");
     }
 
-    auto out = std::make_shared<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
     if (out->numel == 0)
         return (orig_dt == ScalarType::Float32) ? out : out->cast(orig_dt);
 
@@ -382,7 +379,7 @@ std::shared_ptr<NativeTensor> NativeTensor::rope(std::shared_ptr<NativeTensor> c
     return (orig_dt == ScalarType::Float32) ? out : out->cast(orig_dt);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::glu(std::shared_ptr<NativeTensor> b, uint32_t mode)
+IntrusivePtr<NativeTensor> NativeTensor::glu(IntrusivePtr<NativeTensor> b, uint32_t mode)
 {
     if (shape != b->shape)
     {
@@ -393,7 +390,7 @@ std::shared_ptr<NativeTensor> NativeTensor::glu(std::shared_ptr<NativeTensor> b,
                                               : cast(ScalarType::Float32)->force_contiguous();
     auto b_c = (b->dtype == ScalarType::Float32) ? b->force_contiguous()
                                                  : b->cast(ScalarType::Float32)->force_contiguous();
-    auto out = std::make_shared<NativeTensor>(a_c->shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(a_c->shape, device_id, ScalarType::Float32);
     if (out->numel == 0)
         return (orig_dt == ScalarType::Float32) ? out : out->cast(orig_dt);
 
@@ -426,8 +423,8 @@ std::shared_ptr<NativeTensor> NativeTensor::glu(std::shared_ptr<NativeTensor> b,
     return (orig_dt == ScalarType::Float32) ? out : out->cast(orig_dt);
 }
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
-NativeTensor::glu_backward(std::shared_ptr<NativeTensor> grad_out, std::shared_ptr<NativeTensor> b,
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::glu_backward(IntrusivePtr<NativeTensor> grad_out, IntrusivePtr<NativeTensor> b,
                            uint32_t mode)
 {
     const ScalarType orig_dt = dtype;
@@ -439,8 +436,8 @@ NativeTensor::glu_backward(std::shared_ptr<NativeTensor> grad_out, std::shared_p
                    ? grad_out->force_contiguous()
                    : grad_out->cast(ScalarType::Float32)->force_contiguous();
 
-    auto da = std::make_shared<NativeTensor>(a_c->shape, device_id, ScalarType::Float32);
-    auto db = std::make_shared<NativeTensor>(b_c->shape, device_id, ScalarType::Float32);
+    auto da = make_intrusive<NativeTensor>(a_c->shape, device_id, ScalarType::Float32);
+    auto db = make_intrusive<NativeTensor>(b_c->shape, device_id, ScalarType::Float32);
     if (da->numel == 0)
     {
         return {(orig_dt == ScalarType::Float32) ? da : da->cast(orig_dt),
@@ -486,10 +483,10 @@ NativeTensor::glu_backward(std::shared_ptr<NativeTensor> grad_out, std::shared_p
             (orig_dt == ScalarType::Float32) ? db : db->cast(orig_dt)};
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::gemm_quant(std::shared_ptr<NativeTensor> qweight,
-                                                       std::shared_ptr<NativeTensor> scales,
-                                                       std::shared_ptr<NativeTensor> bias,
-                                                       uint32_t group_size, uint32_t bits)
+IntrusivePtr<NativeTensor> NativeTensor::gemm_quant(IntrusivePtr<NativeTensor> qweight,
+                                                    IntrusivePtr<NativeTensor> scales,
+                                                    IntrusivePtr<NativeTensor> bias,
+                                                    uint32_t group_size, uint32_t bits)
 {
     if (bits != 4u && bits != 8u)
     {
@@ -520,9 +517,9 @@ std::shared_ptr<NativeTensor> NativeTensor::gemm_quant(std::shared_ptr<NativeTen
         throw std::runtime_error("gemm_quant: in_features K must match packed qweight columns");
     }
 
-    std::vector<int64_t> out_shape = x_c->shape;
+    ShapeVec out_shape = x_c->shape;
     out_shape.back() = N;
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (out->numel == 0)
         return (orig_dt == ScalarType::Float32) ? out : out->cast(orig_dt);
 
@@ -587,7 +584,7 @@ std::shared_ptr<NativeTensor> NativeTensor::gemm_quant(std::shared_ptr<NativeTen
     return (orig_dt == ScalarType::Float32) ? out : out->cast(orig_dt);
 }
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
 NativeTensor::quantize_weights(uint32_t group_size, uint32_t bits)
 {
     if (shape.size() != 2 || (bits != 4u && bits != 8u))
@@ -606,11 +603,11 @@ NativeTensor::quantize_weights(uint32_t group_size, uint32_t bits)
     const uint32_t words_per_row = K / pack_factor;
     const uint32_t num_groups = (K + group_size - 1u) / group_size;
 
-    auto qweight = std::make_shared<NativeTensor>(
-        std::vector<int64_t>{static_cast<int64_t>(N), static_cast<int64_t>(words_per_row)},
-        device_id, ScalarType::Int32);
-    auto scales = std::make_shared<NativeTensor>(
-        std::vector<int64_t>{static_cast<int64_t>(N), static_cast<int64_t>(num_groups)}, device_id,
+    auto qweight = make_intrusive<NativeTensor>(
+        ShapeVec{static_cast<int64_t>(N), static_cast<int64_t>(words_per_row)}, device_id,
+        ScalarType::Int32);
+    auto scales = make_intrusive<NativeTensor>(
+        ShapeVec{static_cast<int64_t>(N), static_cast<int64_t>(num_groups)}, device_id,
         ScalarType::Float32);
 
     if (device_id == -1)
@@ -681,7 +678,7 @@ NativeTensor::quantize_weights(uint32_t group_size, uint32_t bits)
     return {qweight, scales};
 }
 
-bool NativeTensor::amp_unscale_and_check(const std::vector<std::shared_ptr<NativeTensor>> &grads,
+bool NativeTensor::amp_unscale_and_check(const std::vector<IntrusivePtr<NativeTensor>> &grads,
                                          float inv_scale)
 {
     if (grads.empty())
@@ -730,7 +727,7 @@ bool NativeTensor::amp_unscale_and_check(const std::vector<std::shared_ptr<Nativ
         return found_inf;
     }
 
-    auto flag = std::make_shared<NativeTensor>(std::vector<int64_t>{1}, gpu_dev, ScalarType::Int32);
+    auto flag = make_intrusive<NativeTensor>(ShapeVec{1}, gpu_dev, ScalarType::Int32);
     flag->zero_();
 
     for (const auto &g : grads)

@@ -64,10 +64,11 @@ inline void eval_periodic_basis_cpu(uint32_t mode, float ax, float g_phase, floa
 
 } // namespace
 
-std::shared_ptr<NativeTensor>
-NativeTensor::snake(std::shared_ptr<NativeTensor> alpha, std::shared_ptr<NativeTensor> beta,
-                    int64_t channel_dim, bool log_scale, float scalar_a, float eps, uint32_t mode,
-                    std::shared_ptr<NativeTensor> gamma, float scalar_gamma)
+IntrusivePtr<NativeTensor> NativeTensor::snake(IntrusivePtr<NativeTensor> alpha,
+                                               IntrusivePtr<NativeTensor> beta, int64_t channel_dim,
+                                               bool log_scale, float scalar_a, float eps,
+                                               uint32_t mode, IntrusivePtr<NativeTensor> gamma,
+                                               float scalar_gamma)
 {
     auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
@@ -104,7 +105,7 @@ NativeTensor::snake(std::shared_ptr<NativeTensor> alpha, std::shared_ptr<NativeT
                             ? gamma->force_contiguous()
                             : gamma->cast(ScalarType::Float32)->force_contiguous())
                      : nullptr;
-    auto y = std::make_shared<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
+    auto y = make_intrusive<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
     if (y->numel == 0)
         return (dtype == ScalarType::Float32) ? y : y->cast(dtype);
 
@@ -139,7 +140,7 @@ NativeTensor::snake(std::shared_ptr<NativeTensor> alpha, std::shared_ptr<NativeT
 
     // If both beta and gamma are present, pack [beta, gamma] into a [2*C] buffer
     // for snIn2
-    std::shared_ptr<NativeTensor> bg_pack = b_c;
+    IntrusivePtr<NativeTensor> bg_pack = b_c;
     if (b_c && g_c)
     {
         bg_pack = cat({b_c, g_c}, 0, device_id);
@@ -185,15 +186,13 @@ NativeTensor::snake(std::shared_ptr<NativeTensor> alpha, std::shared_ptr<NativeT
     return (dtype == ScalarType::Float32) ? y : y->cast(dtype);
 }
 
-std::tuple<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
-NativeTensor::snake_backward(std::shared_ptr<NativeTensor> grad_out,
-                             std::shared_ptr<NativeTensor> alpha,
-                             std::shared_ptr<NativeTensor> beta, int64_t channel_dim,
-                             bool log_scale, float scalar_a, float eps, bool need_dx,
-                             bool need_dalpha, bool need_dbeta, uint32_t mode,
-                             std::shared_ptr<NativeTensor> gamma, float scalar_gamma,
-                             bool need_dgamma)
+std::tuple<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>,
+           IntrusivePtr<NativeTensor>>
+NativeTensor::snake_backward(IntrusivePtr<NativeTensor> grad_out, IntrusivePtr<NativeTensor> alpha,
+                             IntrusivePtr<NativeTensor> beta, int64_t channel_dim, bool log_scale,
+                             float scalar_a, float eps, bool need_dx, bool need_dalpha,
+                             bool need_dbeta, uint32_t mode, IntrusivePtr<NativeTensor> gamma,
+                             float scalar_gamma, bool need_dgamma)
 {
     auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
@@ -230,16 +229,16 @@ NativeTensor::snake_backward(std::shared_ptr<NativeTensor> grad_out,
                               : gamma->cast(ScalarType::Float32)->force_contiguous())
                        : nullptr;
 
-    auto dx = need_dx ? std::make_shared<NativeTensor>(x_c->shape, device_id, ScalarType::Float32)
+    auto dx = need_dx ? make_intrusive<NativeTensor>(x_c->shape, device_id, ScalarType::Float32)
                       : nullptr;
     auto dalpha = (need_dalpha && a_c)
-                      ? std::make_shared<NativeTensor>(a_c->shape, device_id, ScalarType::Float32)
+                      ? make_intrusive<NativeTensor>(a_c->shape, device_id, ScalarType::Float32)
                       : nullptr;
     auto dbeta = (need_dbeta && b_c)
-                     ? std::make_shared<NativeTensor>(b_c->shape, device_id, ScalarType::Float32)
+                     ? make_intrusive<NativeTensor>(b_c->shape, device_id, ScalarType::Float32)
                      : nullptr;
     auto dgamma = (need_dgamma && gam_c)
-                      ? std::make_shared<NativeTensor>(gam_c->shape, device_id, ScalarType::Float32)
+                      ? make_intrusive<NativeTensor>(gam_c->shape, device_id, ScalarType::Float32)
                       : nullptr;
 
     if (device_id == -1)
@@ -314,7 +313,7 @@ NativeTensor::snake_backward(std::shared_ptr<NativeTensor> grad_out,
         return {dx, dalpha, dbeta, dgamma};
     }
 
-    std::shared_ptr<NativeTensor> bg_pack = b_c;
+    IntrusivePtr<NativeTensor> bg_pack = b_c;
     if (b_c && gam_c)
     {
         bg_pack = cat({b_c, gam_c}, 0, device_id);
@@ -364,11 +363,11 @@ NativeTensor::snake_backward(std::shared_ptr<NativeTensor> grad_out,
     if ((dalpha || dbeta || dgamma) && C > 0)
     {
         auto da_buf = dalpha ? dalpha->gpu_buf() : g_c->gpu_buf();
-        std::shared_ptr<NativeTensor> dbg_out = dbeta;
+        IntrusivePtr<NativeTensor> dbg_out = dbeta;
         if (b_c && gam_c)
         {
-            dbg_out = std::make_shared<NativeTensor>(
-                std::vector<int64_t>{static_cast<int64_t>(2 * C)}, device_id, ScalarType::Float32);
+            dbg_out = make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(2 * C)}, device_id,
+                                                   ScalarType::Float32);
         }
         else if (dgamma)
         {
@@ -394,11 +393,11 @@ NativeTensor::snake_backward(std::shared_ptr<NativeTensor> grad_out,
 // Mamba Selective State Space Model (S6) Parallel Scan
 // ============================================================================
 
-std::shared_ptr<NativeTensor> NativeTensor::selective_scan(std::shared_ptr<NativeTensor> delta,
-                                                           std::shared_ptr<NativeTensor> A,
-                                                           std::shared_ptr<NativeTensor> B_mat,
-                                                           std::shared_ptr<NativeTensor> C_mat,
-                                                           std::shared_ptr<NativeTensor> D_vec)
+IntrusivePtr<NativeTensor> NativeTensor::selective_scan(IntrusivePtr<NativeTensor> delta,
+                                                        IntrusivePtr<NativeTensor> A,
+                                                        IntrusivePtr<NativeTensor> B_mat,
+                                                        IntrusivePtr<NativeTensor> C_mat,
+                                                        IntrusivePtr<NativeTensor> D_vec)
 {
     auto u_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
@@ -433,7 +432,7 @@ std::shared_ptr<NativeTensor> NativeTensor::selective_scan(std::shared_ptr<Nativ
         throw std::runtime_error("selective_scan: d_state (N) up to 32 supported in register scan");
     }
 
-    auto y = std::make_shared<NativeTensor>(u_c->shape, device_id, ScalarType::Float32);
+    auto y = make_intrusive<NativeTensor>(u_c->shape, device_id, ScalarType::Float32);
     if (y->numel == 0)
         return (dtype == ScalarType::Float32) ? y : y->cast(dtype);
 
@@ -491,15 +490,14 @@ std::shared_ptr<NativeTensor> NativeTensor::selective_scan(std::shared_ptr<Nativ
     return (dtype == ScalarType::Float32) ? y : y->cast(dtype);
 }
 
-std::tuple<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
-NativeTensor::selective_scan_backward(std::shared_ptr<NativeTensor> grad_out,
-                                      std::shared_ptr<NativeTensor> delta,
-                                      std::shared_ptr<NativeTensor> A,
-                                      std::shared_ptr<NativeTensor> B_mat,
-                                      std::shared_ptr<NativeTensor> C_mat,
-                                      std::shared_ptr<NativeTensor> D_vec)
+std::tuple<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>,
+           IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::selective_scan_backward(IntrusivePtr<NativeTensor> grad_out,
+                                      IntrusivePtr<NativeTensor> delta,
+                                      IntrusivePtr<NativeTensor> A,
+                                      IntrusivePtr<NativeTensor> B_mat,
+                                      IntrusivePtr<NativeTensor> C_mat,
+                                      IntrusivePtr<NativeTensor> D_vec)
 {
     auto u_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
@@ -528,16 +526,15 @@ NativeTensor::selective_scan_backward(std::shared_ptr<NativeTensor> grad_out,
     const uint32_t N_sz = static_cast<uint32_t>(A_c->shape[1]);
     const uint32_t BD = B_sz * D_sz;
 
-    auto du = std::make_shared<NativeTensor>(u_c->shape, device_id, ScalarType::Float32);
+    auto du = make_intrusive<NativeTensor>(u_c->shape, device_id, ScalarType::Float32);
 
     if (device_id == -1)
     {
-        auto ddelta = std::make_shared<NativeTensor>(dt_c->shape, -1, ScalarType::Float32);
-        auto dA = std::make_shared<NativeTensor>(A_c->shape, -1, ScalarType::Float32);
-        auto dB = std::make_shared<NativeTensor>(B_c->shape, -1, ScalarType::Float32);
-        auto dC = std::make_shared<NativeTensor>(C_c->shape, -1, ScalarType::Float32);
-        auto dD =
-            D_c ? std::make_shared<NativeTensor>(D_c->shape, -1, ScalarType::Float32) : nullptr;
+        auto ddelta = make_intrusive<NativeTensor>(dt_c->shape, -1, ScalarType::Float32);
+        auto dA = make_intrusive<NativeTensor>(A_c->shape, -1, ScalarType::Float32);
+        auto dB = make_intrusive<NativeTensor>(B_c->shape, -1, ScalarType::Float32);
+        auto dC = make_intrusive<NativeTensor>(C_c->shape, -1, ScalarType::Float32);
+        auto dD = D_c ? make_intrusive<NativeTensor>(D_c->shape, -1, ScalarType::Float32) : nullptr;
 
         const float *up = u_c->cpu_f32();
         const float *dyp = g_c->cpu_f32();
@@ -631,8 +628,7 @@ NativeTensor::selective_scan_backward(std::shared_ptr<NativeTensor> grad_out,
     const int64_t sz_dD = static_cast<int64_t>(BD);
     const int64_t total_ws = sz_ddelta + sz_dA + 2 * sz_dBC + sz_dD;
 
-    auto ws = std::make_shared<NativeTensor>(std::vector<int64_t>{total_ws}, device_id,
-                                             ScalarType::Float32);
+    auto ws = make_intrusive<NativeTensor>(ShapeVec{total_ws}, device_id, ScalarType::Float32);
 
     struct
     {
@@ -672,7 +668,7 @@ NativeTensor::selective_scan_backward(std::shared_ptr<NativeTensor> grad_out,
                                      static_cast<int64_t>(N_sz), static_cast<int64_t>(L_sz)});
     auto dC = dC_bd->reduce_sum(1, false);
     off += sz_dBC;
-    std::shared_ptr<NativeTensor> dD = nullptr;
+    IntrusivePtr<NativeTensor> dD = nullptr;
     if (D_c)
     {
         auto dD_bd = ws->slice_dim0(off, off + sz_dD)

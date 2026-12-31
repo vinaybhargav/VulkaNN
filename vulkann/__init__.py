@@ -42,7 +42,7 @@ from . import _vulkann_backend as _backend
 import builtins as _builtins
 import threading
 
-__version__ = "0.1.0"
+__version__ = "0.2.1"
 
 _rng_lock = threading.Lock()
 _rng_seed: _builtins.int = 0x5DEECE66D

@@ -3,9 +3,9 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::as_strided(const std::vector<int64_t> &new_shape,
-                                                       const std::vector<int64_t> &new_strides,
-                                                       int64_t new_offset) const
+IntrusivePtr<NativeTensor> NativeTensor::as_strided(const ShapeVec &new_shape,
+                                                    const ShapeVec &new_strides,
+                                                    int64_t new_offset) const
 {
     if (new_shape.size() != new_strides.size())
     {
@@ -39,11 +39,11 @@ std::shared_ptr<NativeTensor> NativeTensor::as_strided(const std::vector<int64_t
             throw std::runtime_error("as_strided: view extends past end of storage");
         }
     }
-    return std::make_shared<NativeTensor>(new_shape, new_strides, eff_offset, storage, device_id,
-                                          dtype);
+    return make_intrusive<NativeTensor>(new_shape, new_strides, eff_offset, storage, device_id,
+                                        dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::transpose_view(int64_t dim0, int64_t dim1) const
+IntrusivePtr<NativeTensor> NativeTensor::transpose_view(int64_t dim0, int64_t dim1) const
 {
     const int64_t ndim = static_cast<int64_t>(shape.size());
     if (dim0 < 0)
@@ -54,42 +54,42 @@ std::shared_ptr<NativeTensor> NativeTensor::transpose_view(int64_t dim0, int64_t
     {
         throw std::runtime_error("transpose: dimension out of range");
     }
-    std::vector<int64_t> new_shape = shape;
-    std::vector<int64_t> new_strides = strides;
+    ShapeVec new_shape = shape;
+    ShapeVec new_strides = strides;
     std::swap(new_shape[static_cast<size_t>(dim0)], new_shape[static_cast<size_t>(dim1)]);
     std::swap(new_strides[static_cast<size_t>(dim0)], new_strides[static_cast<size_t>(dim1)]);
-    return std::make_shared<NativeTensor>(new_shape, new_strides, storage_offset, storage,
-                                          device_id, dtype);
+    return make_intrusive<NativeTensor>(new_shape, new_strides, storage_offset, storage, device_id,
+                                        dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::permute_view(const std::vector<int64_t> &dims) const
+IntrusivePtr<NativeTensor> NativeTensor::permute_view(const ShapeVec &dims) const
 {
     const size_t ndim = shape.size();
     if (dims.size() != ndim)
     {
         throw std::runtime_error("permute: number of dims must match tensor rank");
     }
-    std::vector<bool> seen(ndim, false);
-    std::vector<int64_t> new_shape(ndim);
-    std::vector<int64_t> new_strides(ndim);
+    SmallVec<uint8_t, 6> seen(ndim, 0);
+    ShapeVec new_shape(ndim);
+    ShapeVec new_strides(ndim);
     for (size_t i = 0; i < ndim; ++i)
     {
         int64_t d = dims[i];
         if (d < 0)
             d += static_cast<int64_t>(ndim);
-        if (d < 0 || d >= static_cast<int64_t>(ndim) || seen[static_cast<size_t>(d)])
+        if (d < 0 || d >= static_cast<int64_t>(ndim) || seen[static_cast<size_t>(d)] != 0)
         {
             throw std::runtime_error("permute: invalid or duplicate dimension");
         }
-        seen[static_cast<size_t>(d)] = true;
+        seen[static_cast<size_t>(d)] = 1;
         new_shape[i] = shape[static_cast<size_t>(d)];
         new_strides[i] = strides[static_cast<size_t>(d)];
     }
-    return std::make_shared<NativeTensor>(new_shape, new_strides, storage_offset, storage,
-                                          device_id, dtype);
+    return make_intrusive<NativeTensor>(new_shape, new_strides, storage_offset, storage, device_id,
+                                        dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::expand_view(const std::vector<int64_t> &new_shape) const
+IntrusivePtr<NativeTensor> NativeTensor::expand_view(const ShapeVec &new_shape) const
 {
     if (new_shape.size() < shape.size())
     {
@@ -97,8 +97,8 @@ std::shared_ptr<NativeTensor> NativeTensor::expand_view(const std::vector<int64_
     }
     const size_t out_ndim = new_shape.size();
     const size_t lead = out_ndim - shape.size();
-    std::vector<int64_t> resolved_shape(out_ndim);
-    std::vector<int64_t> new_strides(out_ndim);
+    ShapeVec resolved_shape(out_ndim);
+    ShapeVec new_strides(out_ndim);
 
     for (size_t i = 0; i < out_ndim; ++i)
     {
@@ -134,12 +134,12 @@ std::shared_ptr<NativeTensor> NativeTensor::expand_view(const std::vector<int64_
             }
         }
     }
-    return std::make_shared<NativeTensor>(resolved_shape, new_strides, storage_offset, storage,
-                                          device_id, dtype);
+    return make_intrusive<NativeTensor>(resolved_shape, new_strides, storage_offset, storage,
+                                        device_id, dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::slice_view(int64_t dim, int64_t start, int64_t stop,
-                                                       int64_t step) const
+IntrusivePtr<NativeTensor> NativeTensor::slice_view(int64_t dim, int64_t start, int64_t stop,
+                                                    int64_t step) const
 {
     const int64_t ndim = static_cast<int64_t>(shape.size());
     if (dim < 0)
@@ -162,20 +162,19 @@ std::shared_ptr<NativeTensor> NativeTensor::slice_view(int64_t dim, int64_t star
     stop = std::max<int64_t>(start, std::min<int64_t>(stop, dim_len));
 
     const int64_t slice_len = (stop > start) ? ((stop - start + step - 1) / step) : 0;
-    std::vector<int64_t> new_shape = shape;
-    std::vector<int64_t> new_strides = strides;
+    ShapeVec new_shape = shape;
+    ShapeVec new_strides = strides;
     new_shape[udim] = slice_len;
     new_strides[udim] *= step;
     const size_t new_offset =
         storage_offset + static_cast<size_t>(start) * static_cast<size_t>(strides[udim]);
-    return std::make_shared<NativeTensor>(new_shape, new_strides, new_offset, storage, device_id,
-                                          dtype);
+    return make_intrusive<NativeTensor>(new_shape, new_strides, new_offset, storage, device_id,
+                                        dtype);
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::reshape_view(const std::vector<int64_t> &new_shape) const
+IntrusivePtr<NativeTensor> NativeTensor::reshape_view(const ShapeVec &new_shape) const
 {
-    std::vector<int64_t> resolved = new_shape;
+    ShapeVec resolved = new_shape;
     int infer_idx = -1;
     size_t known_prod = 1;
     for (size_t i = 0; i < resolved.size(); ++i)
@@ -214,26 +213,26 @@ NativeTensor::reshape_view(const std::vector<int64_t> &new_shape) const
         throw std::runtime_error("reshape_view: element count mismatch");
     }
 
-    std::vector<int64_t> new_strides;
+    ShapeVec new_strides;
     if (compute_view_strides(shape, strides, numel, resolved, new_strides))
     {
-        return std::make_shared<NativeTensor>(resolved, new_strides, storage_offset, storage,
-                                              device_id, dtype);
+        return make_intrusive<NativeTensor>(resolved, new_strides, storage_offset, storage,
+                                            device_id, dtype);
     }
 
     auto dense = force_contiguous();
-    std::vector<int64_t> dense_strides(resolved.size(), 1);
+    ShapeVec dense_strides(resolved.size(), 1);
     int64_t st = 1;
     for (int i = static_cast<int>(resolved.size()) - 1; i >= 0; --i)
     {
         dense_strides[static_cast<size_t>(i)] = st;
         st *= resolved[static_cast<size_t>(i)];
     }
-    return std::make_shared<NativeTensor>(resolved, dense_strides, 0, dense->storage, device_id,
-                                          dtype);
+    return make_intrusive<NativeTensor>(resolved, dense_strides, 0, dense->storage, device_id,
+                                        dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::slice_dim0(int64_t start, int64_t end) const
+IntrusivePtr<NativeTensor> NativeTensor::slice_dim0(int64_t start, int64_t end) const
 {
     if (shape.empty())
     {

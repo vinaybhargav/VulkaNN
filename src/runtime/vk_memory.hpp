@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/intrusive_ptr.hpp"
 #include "vk_context.hpp"
 #include <atomic>
 #include <map>
@@ -14,7 +15,14 @@
 namespace vulkann
 {
 
-class VulkanBuffer
+class VulkanBuffer;
+
+template <> struct IntrusiveTraits<VulkanBuffer>
+{
+    static void destroy(VulkanBuffer *ptr) noexcept;
+};
+
+class VulkanBuffer : public IntrusiveRefCounted<VulkanBuffer>
 {
   public:
     std::shared_ptr<VulkanDeviceContext> device_ctx;
@@ -60,31 +68,29 @@ class VulkanMemoryManager
   public:
     static VulkanMemoryManager &instance();
 
-    std::shared_ptr<VulkanBuffer>
+    IntrusivePtr<VulkanBuffer>
     allocate(uint32_t device_id, VkDeviceSize size_bytes,
              VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
              VkMemoryPropertyFlags properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
 
-    std::shared_ptr<VulkanBuffer> create_staging_buffer(uint32_t device_id,
-                                                        VkDeviceSize size_bytes);
+    IntrusivePtr<VulkanBuffer> create_staging_buffer(uint32_t device_id, VkDeviceSize size_bytes);
 
-    void copy_host_to_device(uint32_t device_id, const void *host_ptr,
-                             std::shared_ptr<VulkanBuffer> dst_buffer, VkDeviceSize size_bytes);
+    void copy_host_to_device(uint32_t device_id, const void *host_ptr, VulkanBuffer *dst_buffer,
+                             VkDeviceSize size_bytes);
 
-    void copy_device_to_host(uint32_t device_id, std::shared_ptr<VulkanBuffer> src_buffer,
-                             void *host_ptr, VkDeviceSize size_bytes);
+    void copy_device_to_host(uint32_t device_id, VulkanBuffer *src_buffer, void *host_ptr,
+                             VkDeviceSize size_bytes);
 
-    void copy_buffer_to_buffer(uint32_t device_id, std::shared_ptr<VulkanBuffer> src,
-                               std::shared_ptr<VulkanBuffer> dst, VkDeviceSize size_bytes,
-                               VkDeviceSize src_offset = 0, VkDeviceSize dst_offset = 0);
+    void copy_buffer_to_buffer(uint32_t device_id, VulkanBuffer *src, VulkanBuffer *dst,
+                               VkDeviceSize size_bytes, VkDeviceSize src_offset = 0,
+                               VkDeviceSize dst_offset = 0);
 
     // Cross-GPU copy between e.g. vk:0 and vk:1 (staged through the host).
-    void copy_cross_device(uint32_t src_device_id, std::shared_ptr<VulkanBuffer> src_buffer,
-                           uint32_t dst_device_id, std::shared_ptr<VulkanBuffer> dst_buffer,
-                           VkDeviceSize size_bytes, VkDeviceSize src_offset = 0,
-                           VkDeviceSize dst_offset = 0);
+    void copy_cross_device(uint32_t src_device_id, VulkanBuffer *src_buffer, uint32_t dst_device_id,
+                           VulkanBuffer *dst_buffer, VkDeviceSize size_bytes,
+                           VkDeviceSize src_offset = 0, VkDeviceSize dst_offset = 0);
 
     // Diagnostics and tests.
     size_t pooled_buffer_count() const;
@@ -101,6 +107,7 @@ class VulkanMemoryManager
     void shutdown();
 
   private:
+    friend struct IntrusiveTraits<VulkanBuffer>;
     struct PoolKey
     {
         VkDeviceSize bucket = 0;
@@ -178,7 +185,7 @@ class VulkanMemoryManager
                                                    VkDeviceSize requested_bytes,
                                                    VkBufferUsageFlags usage,
                                                    VkMemoryPropertyFlags properties);
-    void recycle(VulkanBuffer *buffer);
+    void recycle(VulkanBuffer *buffer) noexcept;
     static VkDeviceSize bucket_size(VkDeviceSize size_bytes);
 };
 

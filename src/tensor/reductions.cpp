@@ -3,7 +3,7 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
+IntrusivePtr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
 {
     if (!is_dense_zero_offset())
     {
@@ -17,9 +17,8 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     const int64_t TOTAL_DIM = -999999;
     if (dim == TOTAL_DIM)
     {
-        std::vector<int64_t> out_shape =
-            keepdim ? std::vector<int64_t>(shape.size(), 1) : std::vector<int64_t>{1};
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        ShapeVec out_shape = keepdim ? ShapeVec(shape.size(), 1) : ShapeVec{1};
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
         if (device_id >= 0)
         {
@@ -47,7 +46,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     if (dim < 0)
         dim += static_cast<int64_t>(shape.size());
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (size_t i = 0; i < shape.size(); ++i)
     {
         if (static_cast<int64_t>(i) == dim)
@@ -63,7 +62,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     if (out_shape.empty())
         out_shape.push_back(1);
 
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
     if (device_id >= 0 && dim == static_cast<int64_t>(shape.size()) - 1)
     {
@@ -117,7 +116,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     }
 
     // CPU fallback.
-    auto cpu_out = std::make_shared<NativeTensor>(out_shape, -1, ScalarType::Float32);
+    auto cpu_out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Float32);
     cpu_out->zero_();
     const float *in_ptr = cpu_f32();
     float *out_ptr = cpu_out->cpu_f32();
@@ -142,7 +141,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     return cpu_out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_mean(int64_t dim, bool keepdim)
+IntrusivePtr<NativeTensor> NativeTensor::reduce_mean(int64_t dim, bool keepdim)
 {
     const int64_t TOTAL_DIM = -999999;
     if (dtype != ScalarType::Float32)
@@ -158,7 +157,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_mean(int64_t dim, bool keepdi
     return sum->binary_op_scalar(2, 1.0f / divisor);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
+IntrusivePtr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
 {
     if (!is_dense_zero_offset())
     {
@@ -172,9 +171,8 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
     const int64_t TOTAL_DIM = -999999;
     if (dim == TOTAL_DIM)
     {
-        std::vector<int64_t> out_shape =
-            keepdim ? std::vector<int64_t>(shape.size(), 1) : std::vector<int64_t>{1};
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        ShapeVec out_shape = keepdim ? ShapeVec(shape.size(), 1) : ShapeVec{1};
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
         if (device_id >= 0)
         {
             struct
@@ -201,7 +199,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
     if (dim < 0)
         dim += static_cast<int64_t>(shape.size());
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (size_t i = 0; i < shape.size(); ++i)
     {
         if (static_cast<int64_t>(i) == dim)
@@ -228,7 +226,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
             inner *= static_cast<uint32_t>(shape[i]);
         }
 
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
         struct
         {
@@ -253,7 +251,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
         return out;
     }
 
-    auto cpu_out = std::make_shared<NativeTensor>(out_shape, -1, ScalarType::Float32);
+    auto cpu_out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Float32);
     cpu_out->fill_(-1e30f);
     const float *in_ptr = cpu_f32();
     float *out_ptr = cpu_out->cpu_f32();
@@ -278,8 +276,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
     return cpu_out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keepdim,
-                                                          bool is_min) const
+IntrusivePtr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keepdim, bool is_min) const
 {
     if (dim == -999999)
     {
@@ -287,7 +284,7 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
         auto res = flat->argmax_argmin(0, false, is_min);
         if (keepdim)
         {
-            std::vector<int64_t> kd(shape.size(), 1);
+            ShapeVec kd(shape.size(), 1);
             return res->reshape_view(kd);
         }
         return res;
@@ -304,7 +301,7 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
     for (int64_t d = nd + 1; d < ndim; ++d)
         inner *= static_cast<uint32_t>(cont->shape[d]);
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (int64_t d = 0; d < ndim; ++d)
     {
         if (d == nd)
@@ -321,7 +318,7 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
     const uint32_t total_slices = outer * inner;
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, -1, ScalarType::Int64);
+        auto out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Int64);
         int64_t *o_ptr = reinterpret_cast<int64_t *>(out->cpu_raw_ptr());
         const uint8_t *i_raw = cont->cpu_raw_ptr();
         for (uint32_t s = 0; s < total_slices; ++s)
@@ -346,7 +343,7 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
     }
 
     auto x_f = (cont->dtype == ScalarType::Float32) ? cont : cont->cast(ScalarType::Float32);
-    auto idx_i32 = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Int32);
+    auto idx_i32 = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Int32);
     if (total_slices > 0)
     {
         struct
@@ -371,8 +368,8 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
     return idx_i32->cast(ScalarType::Int64);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, bool keepdim,
-                                                                uint32_t mode) const
+IntrusivePtr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, bool keepdim,
+                                                             uint32_t mode) const
 {
     if (dim == -999999)
     {
@@ -380,7 +377,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
         auto res = flat->reduce_prod_all_any(0, false, mode);
         if (keepdim)
         {
-            std::vector<int64_t> kd(shape.size(), 1);
+            ShapeVec kd(shape.size(), 1);
             return res->reshape_view(kd);
         }
         return res;
@@ -397,7 +394,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
     for (int64_t d = nd + 1; d < ndim; ++d)
         inner *= static_cast<uint32_t>(cont->shape[d]);
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (int64_t d = 0; d < ndim; ++d)
     {
         if (d == nd)
@@ -416,7 +413,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, -1, target_dt);
+        auto out = make_intrusive<NativeTensor>(out_shape, -1, target_dt);
         const uint8_t *i_raw = cont->cpu_raw_ptr();
         uint8_t *o_raw = out->cpu_raw_ptr();
         for (uint32_t s = 0; s < total_slices; ++s)
@@ -447,7 +444,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
     }
 
     auto x_f = (cont->dtype == ScalarType::Float32) ? cont : cont->cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (total_slices > 0)
     {
         struct

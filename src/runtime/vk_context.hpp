@@ -1,10 +1,12 @@
 #pragma once
 
+#include "core/intrusive_ptr.hpp"
 #include <atomic>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -164,8 +166,7 @@ class VulkanDeviceContext
     //
     // Templated rather than std::function so the hot path does not allocate.
     template <typename Recorder>
-    void record_dispatch(Recorder &&recorder,
-                         const std::vector<std::shared_ptr<VulkanBuffer>> &buffers = {})
+    void record_dispatch(Recorder &&recorder, std::span<VulkanBuffer *const> buffers = {})
     {
         std::lock_guard<std::mutex> lock(submit_mutex);
 
@@ -202,8 +203,8 @@ class VulkanDeviceContext
     // flushing or waiting on the host.
     void record_copy(VkBuffer src, VkBuffer dst, VkDeviceSize size_bytes,
                      VkDeviceSize src_offset = 0, VkDeviceSize dst_offset = 0,
-                     std::shared_ptr<VulkanBuffer> src_keep = nullptr,
-                     std::shared_ptr<VulkanBuffer> dst_keep = nullptr);
+                     IntrusivePtr<VulkanBuffer> src_keep = nullptr,
+                     IntrusivePtr<VulkanBuffer> dst_keep = nullptr);
 
     // Submits the open batch without waiting. Called automatically when a batch
     // fills or when anything needs to read results back.
@@ -243,7 +244,7 @@ class VulkanDeviceContext
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         bool in_use = false;
-        std::vector<std::shared_ptr<VulkanBuffer>> pending_buffers;
+        std::vector<IntrusivePtr<VulkanBuffer>> pending_buffers;
     };
 
     mutable std::mutex submit_mutex;
@@ -263,12 +264,12 @@ class VulkanDeviceContext
     void open_batch_locked();
     void flush_locked();
     void synchronize_locked();
-    void finish_dispatch_locked(const std::vector<std::shared_ptr<VulkanBuffer>> &buffers);
+    void finish_dispatch_locked(std::span<VulkanBuffer *const> buffers);
     static void add_compute_barrier(VkCommandBuffer cmd);
 
     VkCommandBuffer active_graph_cmd() const;
     void finish_graph_dispatch(const DescriptorAllocation &descriptor,
-                               const std::vector<std::shared_ptr<VulkanBuffer>> &buffers);
+                               std::span<VulkanBuffer *const> buffers);
 };
 
 class VulkanManager

@@ -299,6 +299,11 @@ VulkanMemoryManager &VulkanMemoryManager::instance()
     return *mgr;
 }
 
+void IntrusiveTraits<VulkanBuffer>::destroy(VulkanBuffer *ptr) noexcept
+{
+    VulkanMemoryManager::instance().recycle(ptr);
+}
+
 VkDeviceSize VulkanMemoryManager::bucket_size(VkDeviceSize size_bytes)
 {
     if (size_bytes < 4096)
@@ -446,10 +451,10 @@ VulkanMemoryManager::StagingRing &VulkanMemoryManager::ensure_staging_ring(uint3
     return *pool.staging_ring;
 }
 
-std::shared_ptr<VulkanBuffer> VulkanMemoryManager::allocate(uint32_t device_id,
-                                                            VkDeviceSize size_bytes,
-                                                            VkBufferUsageFlags usage,
-                                                            VkMemoryPropertyFlags properties)
+IntrusivePtr<VulkanBuffer> VulkanMemoryManager::allocate(uint32_t device_id,
+                                                         VkDeviceSize size_bytes,
+                                                         VkBufferUsageFlags usage,
+                                                         VkMemoryPropertyFlags properties)
 {
     if (size_bytes == 0)
     {
@@ -579,10 +584,10 @@ std::shared_ptr<VulkanBuffer> VulkanMemoryManager::allocate(uint32_t device_id,
 
     live_allocations.fetch_add(1, std::memory_order_relaxed);
 
-    return std::shared_ptr<VulkanBuffer>(raw, [this](VulkanBuffer *b) { this->recycle(b); });
+    return IntrusivePtr<VulkanBuffer>(raw);
 }
 
-void VulkanMemoryManager::recycle(VulkanBuffer *buffer)
+void VulkanMemoryManager::recycle(VulkanBuffer *buffer) noexcept
 {
     live_allocations.fetch_sub(1, std::memory_order_relaxed);
 
@@ -605,8 +610,14 @@ void VulkanMemoryManager::recycle(VulkanBuffer *buffer)
     {
         if (owned->arena_index < pool.arenas.size())
         {
-            pool.arenas[owned->arena_index]->free_slice(owned->arena_offset,
-                                                        owned->arena_block_size);
+            try
+            {
+                pool.arenas[owned->arena_index]->free_slice(owned->arena_offset,
+                                                            owned->arena_block_size);
+            }
+            catch (...)
+            {
+            }
         }
         return;
     }
@@ -615,9 +626,15 @@ void VulkanMemoryManager::recycle(VulkanBuffer *buffer)
     {
         return;
     }
-    PoolKey key{owned->size, owned->usage, owned->memory_properties};
-    pool.free_bytes += owned->size;
-    pool.free_lists[key].push_back(std::move(owned));
+    try
+    {
+        PoolKey key{owned->size, owned->usage, owned->memory_properties};
+        pool.free_bytes += owned->size;
+        pool.free_lists[key].push_back(std::move(owned));
+    }
+    catch (...)
+    {
+    }
 }
 
 size_t VulkanMemoryManager::pooled_buffer_count() const
@@ -689,8 +706,8 @@ void VulkanMemoryManager::shutdown()
     pools.clear();
 }
 
-std::shared_ptr<VulkanBuffer> VulkanMemoryManager::create_staging_buffer(uint32_t device_id,
-                                                                         VkDeviceSize size_bytes)
+IntrusivePtr<VulkanBuffer> VulkanMemoryManager::create_staging_buffer(uint32_t device_id,
+                                                                      VkDeviceSize size_bytes)
 {
     return allocate(device_id, size_bytes,
                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -698,8 +715,7 @@ std::shared_ptr<VulkanBuffer> VulkanMemoryManager::create_staging_buffer(uint32_
 }
 
 void VulkanMemoryManager::copy_host_to_device(uint32_t device_id, const void *host_ptr,
-                                              std::shared_ptr<VulkanBuffer> dst_buffer,
-                                              VkDeviceSize size_bytes)
+                                              VulkanBuffer *dst_buffer, VkDeviceSize size_bytes)
 {
     if (size_bytes == 0)
         return;
@@ -753,8 +769,7 @@ void VulkanMemoryManager::copy_host_to_device(uint32_t device_id, const void *ho
     }
 }
 
-void VulkanMemoryManager::copy_device_to_host(uint32_t device_id,
-                                              std::shared_ptr<VulkanBuffer> src_buffer,
+void VulkanMemoryManager::copy_device_to_host(uint32_t device_id, VulkanBuffer *src_buffer,
                                               void *host_ptr, VkDeviceSize size_bytes)
 {
     if (size_bytes == 0)
@@ -814,23 +829,20 @@ void VulkanMemoryManager::copy_device_to_host(uint32_t device_id,
     }
 }
 
-void VulkanMemoryManager::copy_buffer_to_buffer(uint32_t device_id,
-                                                std::shared_ptr<VulkanBuffer> src,
-                                                std::shared_ptr<VulkanBuffer> dst,
-                                                VkDeviceSize size_bytes, VkDeviceSize src_offset,
-                                                VkDeviceSize dst_offset)
+void VulkanMemoryManager::copy_buffer_to_buffer(uint32_t device_id, VulkanBuffer *src,
+                                                VulkanBuffer *dst, VkDeviceSize size_bytes,
+                                                VkDeviceSize src_offset, VkDeviceSize dst_offset)
 {
     if (size_bytes == 0)
         return;
     auto ctx = VulkanManager::instance_ref().get_device(device_id);
     ctx->record_copy(src->buffer, dst->buffer, size_bytes, src->arena_offset + src_offset,
-                     dst->arena_offset + dst_offset, src, dst);
+                     dst->arena_offset + dst_offset, IntrusivePtr<VulkanBuffer>(src),
+                     IntrusivePtr<VulkanBuffer>(dst));
 }
 
-void VulkanMemoryManager::copy_cross_device(uint32_t src_device_id,
-                                            std::shared_ptr<VulkanBuffer> src_buffer,
-                                            uint32_t dst_device_id,
-                                            std::shared_ptr<VulkanBuffer> dst_buffer,
+void VulkanMemoryManager::copy_cross_device(uint32_t src_device_id, VulkanBuffer *src_buffer,
+                                            uint32_t dst_device_id, VulkanBuffer *dst_buffer,
                                             VkDeviceSize size_bytes, VkDeviceSize src_offset,
                                             VkDeviceSize dst_offset)
 {

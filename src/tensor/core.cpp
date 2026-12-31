@@ -3,8 +3,62 @@
 namespace vulkann
 {
 
-NativeTensor::NativeTensor(const std::vector<int64_t> &s, int dev_id, ScalarType dt)
-    : shape(s), device_id(dev_id), dtype(dt), storage_offset(0)
+namespace
+{
+std::atomic<uint64_t> g_native_tensor_heap_allocs{0};
+
+struct NativeTensorTlsPool
+{
+    static constexpr size_t kMaxSlots = 256;
+    std::array<void *, kMaxSlots> slots{};
+    size_t count = 0;
+    bool alive = true;
+
+    ~NativeTensorTlsPool()
+    {
+        alive = false;
+        while (count > 0)
+        {
+            ::operator delete(slots[--count]);
+        }
+    }
+};
+
+thread_local NativeTensorTlsPool g_tls_tensor_pool;
+} // namespace
+
+void *NativeTensor::operator new(size_t sz)
+{
+    if (sz == sizeof(NativeTensor) && g_tls_tensor_pool.alive && g_tls_tensor_pool.count > 0)
+    {
+        return g_tls_tensor_pool.slots[--g_tls_tensor_pool.count];
+    }
+    g_native_tensor_heap_allocs.fetch_add(1, std::memory_order_relaxed);
+    return ::operator new(sz);
+}
+
+void NativeTensor::operator delete(void *ptr, size_t sz) noexcept
+{
+    if (ptr == nullptr)
+    {
+        return;
+    }
+    if (sz == sizeof(NativeTensor) && g_tls_tensor_pool.alive &&
+        g_tls_tensor_pool.count < NativeTensorTlsPool::kMaxSlots)
+    {
+        g_tls_tensor_pool.slots[g_tls_tensor_pool.count++] = ptr;
+        return;
+    }
+    ::operator delete(ptr);
+}
+
+uint64_t NativeTensor::heap_alloc_count() noexcept
+{
+    return g_native_tensor_heap_allocs.load(std::memory_order_relaxed);
+}
+
+NativeTensor::NativeTensor(const ShapeVec &s, int dev_id, ScalarType dt)
+    : shape(s), device_id(dev_id), dtype(dt), storage_offset(0), self_ptr_(this)
 {
     numel = 1;
     for (int64_t d : shape)
@@ -17,7 +71,7 @@ NativeTensor::NativeTensor(const std::vector<int64_t> &s, int dev_id, ScalarType
     }
     compute_default_strides();
 
-    storage = std::make_shared<TensorStorage>();
+    storage = make_intrusive<TensorStorage>();
     storage->id = TensorStorage::next_id();
 
     const size_t total_bytes = numel * element_size(dtype);
@@ -33,11 +87,11 @@ NativeTensor::NativeTensor(const std::vector<int64_t> &s, int dev_id, ScalarType
     }
 }
 
-NativeTensor::NativeTensor(const std::vector<int64_t> &view_shape,
-                           const std::vector<int64_t> &view_strides, size_t offset_elems,
-                           std::shared_ptr<TensorStorage> shared_storage, int dev_id, ScalarType dt)
+NativeTensor::NativeTensor(const ShapeVec &view_shape, const ShapeVec &view_strides,
+                           size_t offset_elems, IntrusivePtr<TensorStorage> shared_storage,
+                           int dev_id, ScalarType dt)
     : shape(view_shape), strides(view_strides), device_id(dev_id), dtype(dt),
-      storage_offset(offset_elems), storage(std::move(shared_storage))
+      storage_offset(offset_elems), storage(std::move(shared_storage)), self_ptr_(this)
 {
     numel = 1;
     for (int64_t d : shape)
@@ -50,16 +104,15 @@ NativeTensor::NativeTensor(const std::vector<int64_t> &view_shape,
     }
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::create(const std::vector<int64_t> &shape, int dev_id,
-                                                   ScalarType dt)
+IntrusivePtr<NativeTensor> NativeTensor::create(const ShapeVec &shape, int dev_id, ScalarType dt)
 {
-    return std::make_shared<NativeTensor>(shape, dev_id, dt);
+    return make_intrusive<NativeTensor>(shape, dev_id, dt);
 }
 
 // Metadata-only construction: shape/strides are set, storage attached by
 // caller.
-NativeTensor::NativeTensor(const std::vector<int64_t> &s, int dev_id, MetadataOnly)
-    : shape(s), device_id(dev_id)
+NativeTensor::NativeTensor(const ShapeVec &s, int dev_id, MetadataOnly)
+    : shape(s), device_id(dev_id), self_ptr_(this)
 {
     numel = 1;
     for (int64_t d : shape)
@@ -84,16 +137,15 @@ uintptr_t NativeTensor::data_ptr() const
            static_cast<uintptr_t>(byte_off);
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::strided_copy(const std::vector<int64_t> &out_shape,
-                           const std::vector<int64_t> &src_strides) const
+IntrusivePtr<NativeTensor> NativeTensor::strided_copy(const ShapeVec &out_shape,
+                                                      const ShapeVec &src_strides) const
 {
     if (out_shape.size() != src_strides.size())
     {
         throw std::runtime_error("strided_copy: shape and stride rank mismatch");
     }
 
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, dtype);
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, dtype);
     if (out->numel == 0)
         return out;
 
@@ -131,7 +183,7 @@ NativeTensor::strided_copy(const std::vector<int64_t> &out_shape,
     // CPU strided copy (or GPU fallback when rank > 6 / negative stride)
     if (device_id >= 0)
     {
-        auto cpu_src = std::make_shared<NativeTensor>(out_shape, -1, dtype);
+        auto cpu_src = make_intrusive<NativeTensor>(out_shape, -1, dtype);
         // Copy whole underlying GPU storage to host once, strided-copy on CPU,
         // upload.
         auto buf = gpu_buf();
@@ -139,7 +191,7 @@ NativeTensor::strided_copy(const std::vector<int64_t> &out_shape,
         VulkanMemoryManager::instance().copy_device_to_host(device_id, buf, raw_storage.data(),
                                                             buf->size);
         const size_t ndim = out_shape.size();
-        std::vector<int64_t> coord(ndim, 0);
+        ShapeVec coord(ndim, 0);
         int64_t src_idx = static_cast<int64_t>(storage_offset);
         uint8_t *dst_raw = cpu_src->cpu_raw_ptr();
         for (size_t n = 0; n < out->numel; ++n)
@@ -152,7 +204,7 @@ NativeTensor::strided_copy(const std::vector<int64_t> &out_shape,
     }
 
     const size_t ndim = out_shape.size();
-    std::vector<int64_t> coord(ndim, 0);
+    ShapeVec coord(ndim, 0);
     int64_t src_idx = static_cast<int64_t>(storage_offset);
     const uint8_t *src_raw = cpu_raw_ptr();
     uint8_t *dst_raw = out->cpu_raw_ptr();
@@ -165,24 +217,24 @@ NativeTensor::strided_copy(const std::vector<int64_t> &out_shape,
     return out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::contiguous() const
+IntrusivePtr<NativeTensor> NativeTensor::contiguous() const
 {
     if (is_contiguous())
     {
-        return std::const_pointer_cast<NativeTensor>(shared_from_this());
+        return intrusive_from_this();
     }
     return strided_copy(shape, strides);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::force_contiguous() const
+IntrusivePtr<NativeTensor> NativeTensor::force_contiguous() const
 {
     if (is_dense_zero_offset())
     {
-        return std::const_pointer_cast<NativeTensor>(shared_from_this());
+        return intrusive_from_this();
     }
     if (is_contiguous() && device_id >= 0 && numel > 0)
     {
-        auto out = std::make_shared<NativeTensor>(shape, device_id, dtype);
+        auto out = make_intrusive<NativeTensor>(shape, device_id, dtype);
         VulkanMemoryManager::instance().copy_buffer_to_buffer(
             device_id, gpu_buf(), out->gpu_buf(), nbytes(), storage_offset * itemsize(), 0);
         return out;
@@ -190,24 +242,26 @@ std::shared_ptr<NativeTensor> NativeTensor::force_contiguous() const
     return strided_copy(shape, strides);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::cast(ScalarType target_dtype) const
+IntrusivePtr<NativeTensor> NativeTensor::cast(ScalarType target_dtype) const
 {
     if (dtype == target_dtype)
     {
-        return std::const_pointer_cast<NativeTensor>(shared_from_this());
+        return intrusive_from_this();
     }
 
-    auto out = std::make_shared<NativeTensor>(shape, device_id, target_dtype);
+    auto out = make_intrusive<NativeTensor>(shape, device_id, target_dtype);
     if (numel == 0)
         return out;
 
     if (device_id >= 0)
     {
-        std::shared_ptr<const NativeTensor> src_t = shared_from_this();
+        const NativeTensor *src_t = this;
+        IntrusivePtr<NativeTensor> temp_contig;
         bool flat_contig = is_contiguous();
         if (!flat_contig && (shape.size() > 6 || !all_strides_non_negative(strides)))
         {
-            src_t = force_contiguous();
+            temp_contig = force_contiguous();
+            src_t = temp_contig.get();
             flat_contig = true;
         }
 
@@ -252,7 +306,7 @@ std::shared_ptr<NativeTensor> NativeTensor::cast(ScalarType target_dtype) const
     // CPU cast (exact integer path for Int32/Int64/Bool/UInt8 ->
     // Int64/Int32/Bool/UInt8)
     const size_t ndim = shape.size();
-    std::vector<int64_t> coord(ndim, 0);
+    ShapeVec coord(ndim, 0);
     int64_t src_idx = static_cast<int64_t>(storage_offset);
     const uint8_t *src_raw = cpu_raw_ptr();
     uint8_t *dst_raw = out->cpu_raw_ptr();
@@ -310,7 +364,7 @@ std::shared_ptr<NativeTensor> NativeTensor::cast(ScalarType target_dtype) const
     return out;
 }
 
-void NativeTensor::copy_from_native(const std::shared_ptr<NativeTensor> &src)
+void NativeTensor::copy_from_native(const IntrusivePtr<NativeTensor> &src)
 {
     if (src.get() == this)
         return;
@@ -342,19 +396,19 @@ void NativeTensor::copy_from_native(const std::shared_ptr<NativeTensor> &src)
     bump_version();
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::from_float_array(const float *data, const std::vector<int64_t> &shape, int dev_id)
+IntrusivePtr<NativeTensor> NativeTensor::from_float_array(const float *data, const ShapeVec &shape,
+                                                          int dev_id)
 {
-    auto tensor = std::make_shared<NativeTensor>(shape, dev_id, ScalarType::Float32);
+    auto tensor = make_intrusive<NativeTensor>(shape, dev_id, ScalarType::Float32);
     tensor->copy_from_host(data, tensor->numel);
     return tensor;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::from_raw_bytes(const void *data, size_t byte_count,
-                                                           const std::vector<int64_t> &shape,
-                                                           int dev_id, ScalarType dt)
+IntrusivePtr<NativeTensor> NativeTensor::from_raw_bytes(const void *data, size_t byte_count,
+                                                        const ShapeVec &shape, int dev_id,
+                                                        ScalarType dt)
 {
-    auto tensor = std::make_shared<NativeTensor>(shape, dev_id, dt);
+    auto tensor = make_intrusive<NativeTensor>(shape, dev_id, dt);
     tensor->copy_from_raw_bytes(data, byte_count);
     return tensor;
 }
@@ -413,8 +467,7 @@ void NativeTensor::copy_from_raw_bytes(const void *src, size_t byte_count)
 
 void NativeTensor::to_raw_bytes(void *dst, size_t byte_count) const
 {
-    auto src = is_dense_zero_offset() ? std::const_pointer_cast<NativeTensor>(shared_from_this())
-                                      : force_contiguous();
+    auto src = is_dense_zero_offset() ? intrusive_from_this() : force_contiguous();
     size_t copy_bytes = std::min(byte_count, src->nbytes());
     if (copy_bytes == 0)
         return;
@@ -437,7 +490,7 @@ void NativeTensor::copy_from_host(const float *src, size_t count)
         return;
     }
     size_t copy_count = std::min(count, numel);
-    auto f32 = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto f32 = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     f32->copy_from_raw_bytes(src, copy_count * sizeof(float));
     auto casted = f32->cast(dtype);
     copy_from_native(casted);
@@ -454,14 +507,14 @@ void NativeTensor::copy_to_host(float *dst, size_t count)
     f32->to_raw_bytes(dst, std::min(count, numel) * sizeof(float));
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::to_device(int target_device_id)
+IntrusivePtr<NativeTensor> NativeTensor::to_device(int target_device_id)
 {
     if (device_id == target_device_id)
     {
-        return shared_from_this();
+        return intrusive_from_this();
     }
     auto src = force_contiguous();
-    auto target = std::make_shared<NativeTensor>(shape, target_device_id, dtype);
+    auto target = make_intrusive<NativeTensor>(shape, target_device_id, dtype);
     if (numel == 0)
         return target;
 
@@ -481,13 +534,13 @@ std::shared_ptr<NativeTensor> NativeTensor::to_device(int target_device_id)
     return target;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::clone() const
+IntrusivePtr<NativeTensor> NativeTensor::clone() const
 {
     if (!is_dense_zero_offset())
     {
         return force_contiguous();
     }
-    auto target = std::make_shared<NativeTensor>(shape, device_id, dtype);
+    auto target = make_intrusive<NativeTensor>(shape, device_id, dtype);
     if (numel == 0)
         return target;
     if (device_id >= 0)
@@ -567,7 +620,7 @@ void NativeTensor::fill_(float val)
         return;
     }
 
-    auto tmp = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto tmp = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     tmp->fill_(val);
     auto casted = tmp->cast(dtype);
     copy_from_native(casted);

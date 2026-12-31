@@ -3,11 +3,10 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor> weight,
-                                                   std::shared_ptr<NativeTensor> bias,
-                                                   uint32_t stride_h, uint32_t stride_w,
-                                                   uint32_t pad_h, uint32_t pad_w, uint32_t groups,
-                                                   bool use_im2col)
+IntrusivePtr<NativeTensor> NativeTensor::conv2d(IntrusivePtr<NativeTensor> weight,
+                                                IntrusivePtr<NativeTensor> bias, uint32_t stride_h,
+                                                uint32_t stride_w, uint32_t pad_h, uint32_t pad_w,
+                                                uint32_t groups, bool use_im2col)
 {
     if (shape.size() != 4 || weight->shape.size() != 4)
     {
@@ -49,12 +48,12 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor>
     uint32_t H_out = (H_in + 2 * pad_h - kH) / stride_h + 1;
     uint32_t W_out = (W_in + 2 * pad_w - kW) / stride_w + 1;
 
-    std::vector<int64_t> out_shape = {static_cast<int64_t>(N), static_cast<int64_t>(C_out),
-                                      static_cast<int64_t>(H_out), static_cast<int64_t>(W_out)};
+    ShapeVec out_shape = {static_cast<int64_t>(N), static_cast<int64_t>(C_out),
+                          static_cast<int64_t>(H_out), static_cast<int64_t>(W_out)};
 
     if (device_id >= 0 && groups > 1u)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
         struct
         {
             uint32_t N, C_in, H_in, W_in, C_out, H_out, W_out, kH, kW;
@@ -65,7 +64,7 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor>
         uint32_t gx = (W_out + 7) / 8;
         uint32_t gy = (H_out + 7) / 8;
         uint32_t gz = (N * C_out + 3) / 4;
-        std::shared_ptr<VulkanBuffer> b_bias = bias_t ? bias_t->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *b_bias = bias_t ? bias_t->gpu_buf() : out->gpu_buf();
         VulkanPipelineManager::instance().dispatch(
             device_id, "conv2d_grouped_forward", {gpu_buf(), w->gpu_buf(), b_bias, out->gpu_buf()},
             &pc, sizeof(pc), gx, gy, gz);
@@ -85,7 +84,7 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor>
             std::max<size_t>(1ULL, max_ws_elems / std::max<size_t>(1ULL, per_sample)));
         if (N > chunk_n)
         {
-            std::vector<std::shared_ptr<NativeTensor>> parts;
+            std::vector<IntrusivePtr<NativeTensor>> parts;
             for (uint32_t n0 = 0; n0 < N; n0 += chunk_n)
             {
                 uint32_t n1 = std::min(N, n0 + chunk_n);
@@ -95,10 +94,10 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor>
             }
             return cat_dim0(parts, device_id);
         }
-        auto col = std::make_shared<NativeTensor>(
-            std::vector<int64_t>{static_cast<int64_t>(N), static_cast<int64_t>(K),
-                                 static_cast<int64_t>(HW_out)},
-            device_id, ScalarType::Float32);
+        auto col =
+            make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(N), static_cast<int64_t>(K),
+                                                  static_cast<int64_t>(HW_out)},
+                                         device_id, ScalarType::Float32);
         struct
         {
             uint32_t N, C_in, H_in, W_in, H_out, W_out, kH, kW;
@@ -120,7 +119,7 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor>
         return out;
     }
 
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
     if (device_id >= 0)
     {
@@ -161,7 +160,7 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor>
         uint32_t gy = (H_out + 7) / 8;
         uint32_t gz = N * ((C_out + 3) / 4);
 
-        std::shared_ptr<VulkanBuffer> b_bias = bias_t ? bias_t->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *b_bias = bias_t ? bias_t->gpu_buf() : out->gpu_buf();
 
         VulkanPipelineManager::instance().dispatch(
             device_id, "conv2d", {gpu_buf(), w->gpu_buf(), b_bias, out->gpu_buf()}, &pc, sizeof(pc),
@@ -222,9 +221,11 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d(std::shared_ptr<NativeTensor>
     return out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::conv2d_backward_input(
-    std::shared_ptr<NativeTensor> weight, const std::vector<int64_t> &in_shape, uint32_t stride_h,
-    uint32_t stride_w, uint32_t pad_h, uint32_t pad_w, uint32_t groups, bool use_im2col)
+IntrusivePtr<NativeTensor> NativeTensor::conv2d_backward_input(IntrusivePtr<NativeTensor> weight,
+                                                               const ShapeVec &in_shape,
+                                                               uint32_t stride_h, uint32_t stride_w,
+                                                               uint32_t pad_h, uint32_t pad_w,
+                                                               uint32_t groups, bool use_im2col)
 {
     if (dtype != ScalarType::Float32 || weight->dtype != ScalarType::Float32)
     {
@@ -244,7 +245,7 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d_backward_input(
     }
     auto w_t = weight->force_contiguous();
 
-    auto grad_in = std::make_shared<NativeTensor>(in_shape, device_id, ScalarType::Float32);
+    auto grad_in = make_intrusive<NativeTensor>(in_shape, device_id, ScalarType::Float32);
     grad_in->zero_();
 
     uint32_t N = static_cast<uint32_t>(in_shape[0]);
@@ -290,13 +291,12 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d_backward_input(
             std::max<size_t>(1ULL, max_ws_elems / std::max<size_t>(1ULL, per_sample)));
         if (N > chunk_n)
         {
-            std::vector<std::shared_ptr<NativeTensor>> parts;
+            std::vector<IntrusivePtr<NativeTensor>> parts;
             for (uint32_t n0 = 0; n0 < N; n0 += chunk_n)
             {
                 uint32_t n1 = std::min(N, n0 + chunk_n);
-                std::vector<int64_t> chunk_in = {
-                    static_cast<int64_t>(n1 - n0), static_cast<int64_t>(C_in),
-                    static_cast<int64_t>(H_in), static_cast<int64_t>(W_in)};
+                ShapeVec chunk_in = {static_cast<int64_t>(n1 - n0), static_cast<int64_t>(C_in),
+                                     static_cast<int64_t>(H_in), static_cast<int64_t>(W_in)};
                 auto g_c = slice_dim0(n0, n1);
                 parts.push_back(g_c->conv2d_backward_input(w_t, chunk_in, stride_h, stride_w, pad_h,
                                                            pad_w, groups, true));
@@ -412,11 +412,10 @@ std::shared_ptr<NativeTensor> NativeTensor::conv2d_backward_input(
     return grad_in;
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::conv2d_backward_weight(std::shared_ptr<NativeTensor> input,
-                                     const std::vector<int64_t> &weight_shape, uint32_t stride_h,
-                                     uint32_t stride_w, uint32_t pad_h, uint32_t pad_w,
-                                     uint32_t groups, bool use_im2col)
+IntrusivePtr<NativeTensor>
+NativeTensor::conv2d_backward_weight(IntrusivePtr<NativeTensor> input, const ShapeVec &weight_shape,
+                                     uint32_t stride_h, uint32_t stride_w, uint32_t pad_h,
+                                     uint32_t pad_w, uint32_t groups, bool use_im2col)
 {
     if (dtype != ScalarType::Float32 || input->dtype != ScalarType::Float32)
     {
@@ -436,7 +435,7 @@ NativeTensor::conv2d_backward_weight(std::shared_ptr<NativeTensor> input,
     }
     auto in_t = input->force_contiguous();
 
-    auto grad_weight = std::make_shared<NativeTensor>(weight_shape, device_id, ScalarType::Float32);
+    auto grad_weight = make_intrusive<NativeTensor>(weight_shape, device_id, ScalarType::Float32);
     grad_weight->zero_();
 
     uint32_t N = static_cast<uint32_t>(in_t->shape[0]);
@@ -480,7 +479,7 @@ NativeTensor::conv2d_backward_weight(std::shared_ptr<NativeTensor> input,
             std::max<size_t>(1ULL, max_ws_elems / std::max<size_t>(1ULL, per_sample)));
         if (N > chunk_n)
         {
-            std::shared_ptr<NativeTensor> dw_acc = nullptr;
+            IntrusivePtr<NativeTensor> dw_acc = nullptr;
             for (uint32_t n0 = 0; n0 < N; n0 += chunk_n)
             {
                 uint32_t n1 = std::min(N, n0 + chunk_n);
@@ -492,10 +491,10 @@ NativeTensor::conv2d_backward_weight(std::shared_ptr<NativeTensor> input,
             }
             return dw_acc;
         }
-        auto col = std::make_shared<NativeTensor>(
-            std::vector<int64_t>{static_cast<int64_t>(N), static_cast<int64_t>(K),
-                                 static_cast<int64_t>(HW_out)},
-            device_id, ScalarType::Float32);
+        auto col =
+            make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(N), static_cast<int64_t>(K),
+                                                  static_cast<int64_t>(HW_out)},
+                                         device_id, ScalarType::Float32);
         struct
         {
             uint32_t N, C_in, H_in, W_in, H_out, W_out, kH, kW;
@@ -601,7 +600,7 @@ NativeTensor::conv2d_backward_weight(std::shared_ptr<NativeTensor> input,
     return grad_weight;
 }
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
 NativeTensor::maxpool2d(uint32_t kH, uint32_t kW, uint32_t stride_h, uint32_t stride_w,
                         uint32_t pad_h, uint32_t pad_w)
 {
@@ -632,10 +631,10 @@ NativeTensor::maxpool2d(uint32_t kH, uint32_t kW, uint32_t stride_h, uint32_t st
     uint32_t H_out = (H_in + 2u * pad_h - kH) / stride_h + 1u;
     uint32_t W_out = (W_in + 2u * pad_w - kW) / stride_w + 1u;
 
-    std::vector<int64_t> out_shape = {static_cast<int64_t>(N), static_cast<int64_t>(C),
-                                      static_cast<int64_t>(H_out), static_cast<int64_t>(W_out)};
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
-    auto indices = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    ShapeVec out_shape = {static_cast<int64_t>(N), static_cast<int64_t>(C),
+                          static_cast<int64_t>(H_out), static_cast<int64_t>(W_out)};
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto indices = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
     if (device_id >= 0)
     {
@@ -703,9 +702,11 @@ NativeTensor::maxpool2d(uint32_t kH, uint32_t kW, uint32_t stride_h, uint32_t st
     return {out, indices};
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::maxpool2d_backward(
-    std::shared_ptr<NativeTensor> indices, const std::vector<int64_t> &in_shape, uint32_t kH,
-    uint32_t kW, uint32_t stride_h, uint32_t stride_w, uint32_t pad_h, uint32_t pad_w)
+IntrusivePtr<NativeTensor> NativeTensor::maxpool2d_backward(IntrusivePtr<NativeTensor> indices,
+                                                            const ShapeVec &in_shape, uint32_t kH,
+                                                            uint32_t kW, uint32_t stride_h,
+                                                            uint32_t stride_w, uint32_t pad_h,
+                                                            uint32_t pad_w)
 {
     if (dtype != ScalarType::Float32)
     {
@@ -727,7 +728,7 @@ std::shared_ptr<NativeTensor> NativeTensor::maxpool2d_backward(
     uint32_t H_out = static_cast<uint32_t>(shape[2]);
     uint32_t W_out = static_cast<uint32_t>(shape[3]);
 
-    auto grad_in = std::make_shared<NativeTensor>(in_shape, device_id, ScalarType::Float32);
+    auto grad_in = make_intrusive<NativeTensor>(in_shape, device_id, ScalarType::Float32);
 
     if (device_id >= 0)
     {
@@ -763,11 +764,11 @@ std::shared_ptr<NativeTensor> NativeTensor::maxpool2d_backward(
     return grad_in;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::avgpool2d(uint32_t kH, uint32_t kW, uint32_t stride_h,
-                                                      uint32_t stride_w, uint32_t pad_h,
-                                                      uint32_t pad_w, bool count_include_pad,
-                                                      bool is_adaptive, uint32_t adaptive_out_h,
-                                                      uint32_t adaptive_out_w)
+IntrusivePtr<NativeTensor> NativeTensor::avgpool2d(uint32_t kH, uint32_t kW, uint32_t stride_h,
+                                                   uint32_t stride_w, uint32_t pad_h,
+                                                   uint32_t pad_w, bool count_include_pad,
+                                                   bool is_adaptive, uint32_t adaptive_out_h,
+                                                   uint32_t adaptive_out_w)
 {
     if (shape.size() != 4)
     {
@@ -799,9 +800,9 @@ std::shared_ptr<NativeTensor> NativeTensor::avgpool2d(uint32_t kH, uint32_t kW, 
     uint32_t H_out = is_adaptive ? adaptive_out_h : ((H_in + 2u * pad_h - kH) / stride_h + 1u);
     uint32_t W_out = is_adaptive ? adaptive_out_w : ((W_in + 2u * pad_w - kW) / stride_w + 1u);
 
-    std::vector<int64_t> out_shape = {static_cast<int64_t>(N), static_cast<int64_t>(C),
-                                      static_cast<int64_t>(H_out), static_cast<int64_t>(W_out)};
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    ShapeVec out_shape = {static_cast<int64_t>(N), static_cast<int64_t>(C),
+                          static_cast<int64_t>(H_out), static_cast<int64_t>(W_out)};
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
     if (device_id >= 0)
     {
@@ -883,10 +884,11 @@ std::shared_ptr<NativeTensor> NativeTensor::avgpool2d(uint32_t kH, uint32_t kW, 
     return out;
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::avgpool2d_backward(const std::vector<int64_t> &in_shape, uint32_t kH, uint32_t kW,
-                                 uint32_t stride_h, uint32_t stride_w, uint32_t pad_h,
-                                 uint32_t pad_w, bool count_include_pad, bool is_adaptive)
+IntrusivePtr<NativeTensor> NativeTensor::avgpool2d_backward(const ShapeVec &in_shape, uint32_t kH,
+                                                            uint32_t kW, uint32_t stride_h,
+                                                            uint32_t stride_w, uint32_t pad_h,
+                                                            uint32_t pad_w, bool count_include_pad,
+                                                            bool is_adaptive)
 {
     if (dtype != ScalarType::Float32)
     {
@@ -908,7 +910,7 @@ NativeTensor::avgpool2d_backward(const std::vector<int64_t> &in_shape, uint32_t 
     uint32_t H_out = static_cast<uint32_t>(shape[2]);
     uint32_t W_out = static_cast<uint32_t>(shape[3]);
 
-    auto grad_in = std::make_shared<NativeTensor>(in_shape, device_id, ScalarType::Float32);
+    auto grad_in = make_intrusive<NativeTensor>(in_shape, device_id, ScalarType::Float32);
 
     if (device_id >= 0)
     {

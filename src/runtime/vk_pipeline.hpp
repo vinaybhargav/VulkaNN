@@ -2,8 +2,10 @@
 
 #include "vk_context.hpp"
 #include "vk_memory.hpp"
+#include <initializer_list>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -56,9 +58,19 @@ class VulkanPipelineManager
                                            uint32_t num_storage_buffers, size_t push_constant_size);
 
     void dispatch(uint32_t device_id, const std::string &shader_name,
-                  const std::vector<std::shared_ptr<VulkanBuffer>> &buffers,
-                  const void *push_constants, size_t push_constants_size, uint32_t group_count_x,
-                  uint32_t group_count_y = 1, uint32_t group_count_z = 1);
+                  std::span<VulkanBuffer *const> buffers, const void *push_constants,
+                  size_t push_constants_size, uint32_t group_count_x, uint32_t group_count_y = 1,
+                  uint32_t group_count_z = 1);
+
+    void dispatch(uint32_t device_id, const std::string &shader_name,
+                  std::initializer_list<VulkanBuffer *> buffers, const void *push_constants,
+                  size_t push_constants_size, uint32_t group_count_x, uint32_t group_count_y = 1,
+                  uint32_t group_count_z = 1)
+    {
+        dispatch(device_id, shader_name,
+                 std::span<VulkanBuffer *const>(buffers.begin(), buffers.size()), push_constants,
+                 push_constants_size, group_count_x, group_count_y, group_count_z);
+    }
 };
 
 } // namespace vulkann

@@ -211,10 +211,9 @@ MatmulChoice select_matmul_shader(uint32_t device_id, uint32_t M, uint32_t N, ui
 
 } // namespace
 
-std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor> other,
-                                                   bool trans_a, bool trans_b,
-                                                   std::shared_ptr<NativeTensor> bias,
-                                                   uint32_t epilogue)
+IntrusivePtr<NativeTensor> NativeTensor::matmul(IntrusivePtr<NativeTensor> other, bool trans_a,
+                                                bool trans_b, IntrusivePtr<NativeTensor> bias,
+                                                uint32_t epilogue)
 {
     if (device_id != other->device_id)
     {
@@ -290,7 +289,7 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
         batch_count *= static_cast<size_t>(shape[i]);
     }
 
-    std::vector<int64_t> out_shape = shape;
+    ShapeVec out_shape = shape;
     out_shape[out_shape.size() - 2] = M;
     out_shape[out_shape.size() - 1] = N;
 
@@ -352,7 +351,7 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
                 return a32->matmul(b32, trans_a, trans_b, bias32)->cast(ScalarType::Float16);
             }
 
-            auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float16);
+            auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float16);
             if (out->numel == 0)
                 return out;
 
@@ -395,7 +394,7 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
             pc.offsetB = static_cast<uint32_t>(b_in->storage_offset);
             pc.offsetC = 0u;
 
-            std::shared_ptr<VulkanBuffer> bias_buf = bias_in ? bias_in->gpu_buf() : out->gpu_buf();
+            VulkanBuffer *bias_buf = bias_in ? bias_in->gpu_buf() : out->gpu_buf();
             const bool can_coop2 = dev->capabilities.coopmat2_workgroup_scope &&
                                    dev->capabilities.coopmat2_flexible_dimensions &&
                                    (M % 128u == 0u) && (N % 128u == 0u) && (K1 % 32u == 0u) &&
@@ -450,7 +449,7 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
         }
 
         // Native GPU Float32 GEMM
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
         if (out->numel == 0)
             return out;
 
@@ -493,7 +492,7 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
         pc.offsetB = static_cast<uint32_t>(b_in->storage_offset);
         pc.offsetC = 0u;
 
-        std::shared_ptr<VulkanBuffer> bias_buf = bias_in ? bias_in->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *bias_buf = bias_in ? bias_in->gpu_buf() : out->gpu_buf();
 
         auto run_variant = [&](const char *shader, uint32_t tile)
         {
@@ -525,11 +524,11 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
 
         const bool eff_ta = trans_a || (strideA_k != 1u);
         const bool eff_tb = trans_b || (strideB_n != 1u);
-        const bool vec4_aligned =
-            (strideA_k == 1u) && (strideB_n == 1u) && (M % 4u == 0u) && (N % 4u == 0u) &&
-            (K1 % 4u == 0u) && (pc.offsetA % 4u == 0u) && (pc.offsetB % 4u == 0u) &&
-            (strideA_m % 4u == 0u) && (strideB_k % 4u == 0u) && (strideA_b % 4u == 0u) &&
-            (strideB_b % 4u == 0u);
+        const bool vec4_aligned = (strideA_k == 1u) && (strideB_n == 1u) && (M % 4u == 0u) &&
+                                  (N % 4u == 0u) && (K1 % 4u == 0u) && (pc.offsetA % 4u == 0u) &&
+                                  (pc.offsetB % 4u == 0u) && (strideA_m % 4u == 0u) &&
+                                  (strideB_k % 4u == 0u) && (strideA_b % 4u == 0u) &&
+                                  (strideB_b % 4u == 0u);
         const MatmulChoice choice = select_matmul_shader(static_cast<uint32_t>(device_id), M, N, K1,
                                                          eff_ta, eff_tb, vec4_aligned, run_variant);
         run_variant(choice.shader, choice.tile);
@@ -537,7 +536,7 @@ std::shared_ptr<NativeTensor> NativeTensor::matmul(std::shared_ptr<NativeTensor>
     }
 
     // CPU MatMul
-    auto out = std::make_shared<NativeTensor>(out_shape, -1, common);
+    auto out = make_intrusive<NativeTensor>(out_shape, -1, common);
     if (out->numel == 0)
         return out;
 

@@ -18,15 +18,17 @@ option(VULKANN_WERROR "Treat compiler warnings as errors" OFF)
 option(VULKANN_DEV_COPY_ARTIFACTS
        "Copy the built extension and shaders into the source tree (in-place development)"
        ON)
+set(VULKANN_WARNING_FLAGS)
 if(MSVC)
-    add_compile_options(/W4 /permissive-)
+    list(APPEND VULKANN_WARNING_FLAGS /W4 /permissive-)
     if(VULKANN_WERROR)
-        add_compile_options(/WX)
+        list(APPEND VULKANN_WARNING_FLAGS /WX)
     endif()
 else()
-    add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wcast-qual)
+    list(APPEND VULKANN_WARNING_FLAGS
+         -Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wcast-qual)
     if(VULKANN_WERROR)
-        add_compile_options(-Werror)
+        list(APPEND VULKANN_WARNING_FLAGS -Werror)
     endif()
 endif()
 
@@ -39,28 +41,28 @@ if (NOT VULKAN_LIB)
     message(FATAL_ERROR "libvulkan.so not found!")
 endif()
 
-# Python and pybind11
+# Python and nanobind
 #
 # No hardcoded interpreter path: the interpreter is whatever the build frontend
 # (pip / scikit-build-core) or the user passes via -DPython_EXECUTABLE=...
-find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
 
-# pybind11 ships its CMake config inside the Python package. A pip/scikit-build
+# nanobind ships its CMake config inside the Python package. A pip/scikit-build
 # driven build already has it on CMAKE_PREFIX_PATH; a plain `cmake -S . -B build`
 # does not, so ask the selected interpreter where it lives.
-if(NOT pybind11_DIR)
+if(NOT nanobind_DIR)
     execute_process(
-        COMMAND "${Python_EXECUTABLE}" -m pybind11 --cmakedir
-        OUTPUT_VARIABLE _pybind11_cmakedir
+        COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+        OUTPUT_VARIABLE _nanobind_cmakedir
         OUTPUT_STRIP_TRAILING_WHITESPACE
-        RESULT_VARIABLE _pybind11_rc
+        RESULT_VARIABLE _nanobind_rc
         ERROR_QUIET)
-    if(_pybind11_rc EQUAL 0 AND _pybind11_cmakedir)
-        list(APPEND CMAKE_PREFIX_PATH "${_pybind11_cmakedir}")
+    if(_nanobind_rc EQUAL 0 AND _nanobind_cmakedir)
+        list(APPEND CMAKE_PREFIX_PATH "${_nanobind_cmakedir}")
     endif()
 endif()
 
-find_package(pybind11 CONFIG REQUIRED)
+find_package(nanobind CONFIG REQUIRED)
 
 # ----------------------------------------------------------------------------
 # Compute shaders: .slang -> .spv at build time
@@ -221,7 +223,8 @@ set(SOURCES
     src/bindings.cpp
 )
 
-pybind11_add_module(_vulkann_backend ${SOURCES})
+nanobind_add_module(_vulkann_backend NB_STATIC NOMINSIZE NB_SUPPRESS_WARNINGS ${SOURCES})
+target_compile_options(_vulkann_backend PRIVATE ${VULKANN_WARNING_FLAGS})
 target_link_libraries(_vulkann_backend PRIVATE ${VULKAN_LIB})
 add_dependencies(_vulkann_backend vulkann_shaders)
 

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0.2]
   pull_request:
 
 concurrency:
@@ -45,7 +45,7 @@ jobs:
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/pip install numpy pytest pybind11 scikit-build-core
+          .venv/bin/pip install numpy pytest nanobind scikit-build-core
 
       - name: Fetch Vulkan headers
         run: ./scripts/fetch_deps.sh

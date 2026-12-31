@@ -43,7 +43,8 @@ benchmarks/data/*.vtc
 benchmarks/data/*.lzma
 benchmarks/data/*.zip
 *.core
-core
+/core
+!src/core/
 
 # --- Local scratch ---
 benchmark_doc.txt

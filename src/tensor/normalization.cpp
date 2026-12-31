@@ -3,9 +3,9 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::layernorm(std::shared_ptr<NativeTensor> gamma,
-                                                      std::shared_ptr<NativeTensor> beta, float eps,
-                                                      uint32_t norm_dims)
+IntrusivePtr<NativeTensor> NativeTensor::layernorm(IntrusivePtr<NativeTensor> gamma,
+                                                   IntrusivePtr<NativeTensor> beta, float eps,
+                                                   uint32_t norm_dims)
 {
     if (norm_dims == 0 || norm_dims > shape.size())
     {
@@ -34,7 +34,7 @@ std::shared_ptr<NativeTensor> NativeTensor::layernorm(std::shared_ptr<NativeTens
     auto gamma_t = gamma ? gamma->force_contiguous() : nullptr;
     auto beta_t = beta ? beta->force_contiguous() : nullptr;
 
-    auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     uint32_t cols = 1;
     for (size_t i = shape.size() - norm_dims; i < shape.size(); ++i)
     {
@@ -52,8 +52,8 @@ std::shared_ptr<NativeTensor> NativeTensor::layernorm(std::shared_ptr<NativeTens
             uint32_t has_affine;
         } pc{rows, cols, eps, (gamma_t != nullptr) ? 1u : 0u};
 
-        std::shared_ptr<VulkanBuffer> b_gamma = gamma_t ? gamma_t->gpu_buf() : out->gpu_buf();
-        std::shared_ptr<VulkanBuffer> b_beta = beta_t ? beta_t->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *b_beta = beta_t ? beta_t->gpu_buf() : out->gpu_buf();
 
         VulkanPipelineManager::instance().dispatch(device_id, "layernorm",
                                                    {gpu_buf(), b_gamma, b_beta, out->gpu_buf()},
@@ -93,10 +93,9 @@ std::shared_ptr<NativeTensor> NativeTensor::layernorm(std::shared_ptr<NativeTens
     return out;
 }
 
-std::tuple<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>>
-NativeTensor::layernorm_backward(std::shared_ptr<NativeTensor> grad_out,
-                                 std::shared_ptr<NativeTensor> gamma, float eps, uint32_t norm_dims,
+std::tuple<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::layernorm_backward(IntrusivePtr<NativeTensor> grad_out,
+                                 IntrusivePtr<NativeTensor> gamma, float eps, uint32_t norm_dims,
                                  bool need_dx, bool need_dgamma, bool need_dbeta)
 {
     if (dtype != ScalarType::Float32 || grad_out->dtype != ScalarType::Float32 ||
@@ -127,7 +126,7 @@ NativeTensor::layernorm_backward(std::shared_ptr<NativeTensor> grad_out,
     auto gamma_t = gamma ? gamma->force_contiguous() : nullptr;
 
     uint32_t cols = 1;
-    std::vector<int64_t> param_shape;
+    ShapeVec param_shape;
     for (size_t i = shape.size() - norm_dims; i < shape.size(); ++i)
     {
         cols *= static_cast<uint32_t>(shape[i]);
@@ -135,9 +134,9 @@ NativeTensor::layernorm_backward(std::shared_ptr<NativeTensor> grad_out,
     }
     uint32_t rows = static_cast<uint32_t>(numel / cols);
 
-    std::shared_ptr<NativeTensor> dx = nullptr;
-    std::shared_ptr<NativeTensor> dgamma = nullptr;
-    std::shared_ptr<NativeTensor> dbeta = nullptr;
+    IntrusivePtr<NativeTensor> dx = nullptr;
+    IntrusivePtr<NativeTensor> dgamma = nullptr;
+    IntrusivePtr<NativeTensor> dbeta = nullptr;
 
     if (device_id >= 0)
     {
@@ -151,24 +150,24 @@ NativeTensor::layernorm_backward(std::shared_ptr<NativeTensor> grad_out,
             uint32_t has_affine;
         } pc{rows, cols, eps, flags};
 
-        std::shared_ptr<VulkanBuffer> b_gamma = gamma_t ? gamma_t->gpu_buf() : gpu_buf();
-        std::shared_ptr<NativeTensor> gy_xhat_2d = nullptr;
+        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : gpu_buf();
+        IntrusivePtr<NativeTensor> gy_xhat_2d = nullptr;
 
         if (need_dx)
         {
-            dx = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+            dx = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
         }
         if (need_dgamma)
         {
-            gy_xhat_2d = std::make_shared<NativeTensor>(
-                std::vector<int64_t>{static_cast<int64_t>(rows), static_cast<int64_t>(cols)},
-                device_id, ScalarType::Float32);
+            gy_xhat_2d = make_intrusive<NativeTensor>(
+                ShapeVec{static_cast<int64_t>(rows), static_cast<int64_t>(cols)}, device_id,
+                ScalarType::Float32);
         }
 
         if (need_dx || need_dgamma)
         {
-            std::shared_ptr<VulkanBuffer> b_dx = dx ? dx->gpu_buf() : gpu_buf();
-            std::shared_ptr<VulkanBuffer> b_aux = gy_xhat_2d ? gy_xhat_2d->gpu_buf() : gpu_buf();
+            VulkanBuffer *b_dx = dx ? dx->gpu_buf() : gpu_buf();
+            VulkanBuffer *b_aux = gy_xhat_2d ? gy_xhat_2d->gpu_buf() : gpu_buf();
             VulkanPipelineManager::instance().dispatch(
                 device_id, "layernorm_backward_dx",
                 {gpu_buf(), go_t->gpu_buf(), b_gamma, b_dx, b_aux}, &pc, sizeof(pc), 1, rows, 1);
@@ -182,22 +181,22 @@ NativeTensor::layernorm_backward(std::shared_ptr<NativeTensor> grad_out,
         if (need_dbeta)
         {
             auto g_2d = go_t->reshape_view(
-                std::vector<int64_t>{static_cast<int64_t>(rows), static_cast<int64_t>(cols)});
+                ShapeVec{static_cast<int64_t>(rows), static_cast<int64_t>(cols)});
             dbeta = g_2d->reduce_sum(0, false)->reshape_view(param_shape);
         }
     }
     else
     {
         if (need_dx)
-            dx = std::make_shared<NativeTensor>(shape, -1, ScalarType::Float32);
+            dx = make_intrusive<NativeTensor>(shape, -1, ScalarType::Float32);
         if (need_dgamma)
         {
-            dgamma = std::make_shared<NativeTensor>(param_shape, -1, ScalarType::Float32);
+            dgamma = make_intrusive<NativeTensor>(param_shape, -1, ScalarType::Float32);
             dgamma->zero_();
         }
         if (need_dbeta)
         {
-            dbeta = std::make_shared<NativeTensor>(param_shape, -1, ScalarType::Float32);
+            dbeta = make_intrusive<NativeTensor>(param_shape, -1, ScalarType::Float32);
             dbeta->zero_();
         }
 
@@ -255,8 +254,8 @@ NativeTensor::layernorm_backward(std::shared_ptr<NativeTensor> grad_out,
     return {dx, dgamma, dbeta};
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::rmsnorm(std::shared_ptr<NativeTensor> gamma, float eps,
-                                                    uint32_t norm_dims)
+IntrusivePtr<NativeTensor> NativeTensor::rmsnorm(IntrusivePtr<NativeTensor> gamma, float eps,
+                                                 uint32_t norm_dims)
 {
     if (norm_dims == 0 || norm_dims > shape.size())
     {
@@ -281,7 +280,7 @@ std::shared_ptr<NativeTensor> NativeTensor::rmsnorm(std::shared_ptr<NativeTensor
     }
     auto gamma_t = gamma ? gamma->force_contiguous() : nullptr;
 
-    auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     uint32_t cols = 1;
     for (size_t i = shape.size() - norm_dims; i < shape.size(); ++i)
     {
@@ -299,7 +298,7 @@ std::shared_ptr<NativeTensor> NativeTensor::rmsnorm(std::shared_ptr<NativeTensor
             uint32_t has_affine;
         } pc{rows, cols, eps, (gamma_t != nullptr) ? 1u : 0u};
 
-        std::shared_ptr<VulkanBuffer> b_gamma = gamma_t ? gamma_t->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : out->gpu_buf();
         VulkanPipelineManager::instance().dispatch(device_id, "rmsnorm",
                                                    {gpu_buf(), b_gamma, b_gamma, out->gpu_buf()},
                                                    &pc, sizeof(pc), 1, rows, 1);
@@ -330,9 +329,9 @@ std::shared_ptr<NativeTensor> NativeTensor::rmsnorm(std::shared_ptr<NativeTensor
     return out;
 }
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
-NativeTensor::rmsnorm_backward(std::shared_ptr<NativeTensor> grad_out,
-                               std::shared_ptr<NativeTensor> gamma, float eps, uint32_t norm_dims,
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::rmsnorm_backward(IntrusivePtr<NativeTensor> grad_out,
+                               IntrusivePtr<NativeTensor> gamma, float eps, uint32_t norm_dims,
                                bool need_dx, bool need_dgamma)
 {
     if (dtype != ScalarType::Float32 || grad_out->dtype != ScalarType::Float32 ||
@@ -362,7 +361,7 @@ NativeTensor::rmsnorm_backward(std::shared_ptr<NativeTensor> grad_out,
     auto gamma_t = gamma ? gamma->force_contiguous() : nullptr;
 
     uint32_t cols = 1;
-    std::vector<int64_t> param_shape;
+    ShapeVec param_shape;
     for (size_t i = shape.size() - norm_dims; i < shape.size(); ++i)
     {
         cols *= static_cast<uint32_t>(shape[i]);
@@ -370,8 +369,8 @@ NativeTensor::rmsnorm_backward(std::shared_ptr<NativeTensor> grad_out,
     }
     uint32_t rows = static_cast<uint32_t>(numel / cols);
 
-    std::shared_ptr<NativeTensor> dx = nullptr;
-    std::shared_ptr<NativeTensor> dgamma = nullptr;
+    IntrusivePtr<NativeTensor> dx = nullptr;
+    IntrusivePtr<NativeTensor> dgamma = nullptr;
 
     if (device_id >= 0)
     {
@@ -385,24 +384,24 @@ NativeTensor::rmsnorm_backward(std::shared_ptr<NativeTensor> grad_out,
             uint32_t has_affine;
         } pc{rows, cols, eps, flags};
 
-        std::shared_ptr<VulkanBuffer> b_gamma = gamma_t ? gamma_t->gpu_buf() : gpu_buf();
-        std::shared_ptr<NativeTensor> gy_xhat_2d = nullptr;
+        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : gpu_buf();
+        IntrusivePtr<NativeTensor> gy_xhat_2d = nullptr;
 
         if (need_dx)
         {
-            dx = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+            dx = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
         }
         if (need_dgamma)
         {
-            gy_xhat_2d = std::make_shared<NativeTensor>(
-                std::vector<int64_t>{static_cast<int64_t>(rows), static_cast<int64_t>(cols)},
-                device_id, ScalarType::Float32);
+            gy_xhat_2d = make_intrusive<NativeTensor>(
+                ShapeVec{static_cast<int64_t>(rows), static_cast<int64_t>(cols)}, device_id,
+                ScalarType::Float32);
         }
 
         if (need_dx || need_dgamma)
         {
-            std::shared_ptr<VulkanBuffer> b_dx = dx ? dx->gpu_buf() : gpu_buf();
-            std::shared_ptr<VulkanBuffer> b_aux = gy_xhat_2d ? gy_xhat_2d->gpu_buf() : gpu_buf();
+            VulkanBuffer *b_dx = dx ? dx->gpu_buf() : gpu_buf();
+            VulkanBuffer *b_aux = gy_xhat_2d ? gy_xhat_2d->gpu_buf() : gpu_buf();
             VulkanPipelineManager::instance().dispatch(
                 device_id, "rmsnorm_backward_dx",
                 {gpu_buf(), go_t->gpu_buf(), b_gamma, b_dx, b_aux}, &pc, sizeof(pc), 1, rows, 1);
@@ -416,10 +415,10 @@ NativeTensor::rmsnorm_backward(std::shared_ptr<NativeTensor> grad_out,
     else
     {
         if (need_dx)
-            dx = std::make_shared<NativeTensor>(shape, -1, ScalarType::Float32);
+            dx = make_intrusive<NativeTensor>(shape, -1, ScalarType::Float32);
         if (need_dgamma)
         {
-            dgamma = std::make_shared<NativeTensor>(param_shape, -1, ScalarType::Float32);
+            dgamma = make_intrusive<NativeTensor>(param_shape, -1, ScalarType::Float32);
             dgamma->zero_();
         }
 
@@ -466,12 +465,10 @@ NativeTensor::rmsnorm_backward(std::shared_ptr<NativeTensor> grad_out,
     return {dx, dgamma};
 }
 
-std::tuple<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>>
-NativeTensor::batchnorm(std::shared_ptr<NativeTensor> running_mean,
-                        std::shared_ptr<NativeTensor> running_var,
-                        std::shared_ptr<NativeTensor> gamma, std::shared_ptr<NativeTensor> beta,
-                        bool training, float momentum, float eps)
+std::tuple<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::batchnorm(IntrusivePtr<NativeTensor> running_mean,
+                        IntrusivePtr<NativeTensor> running_var, IntrusivePtr<NativeTensor> gamma,
+                        IntrusivePtr<NativeTensor> beta, bool training, float momentum, float eps)
 {
     if (shape.size() < 2)
     {
@@ -490,11 +487,11 @@ NativeTensor::batchnorm(std::shared_ptr<NativeTensor> running_mean,
 
     auto g_t = gamma ? gamma->force_contiguous() : nullptr;
     auto b_t = beta ? beta->force_contiguous() : nullptr;
-    auto y = std::make_shared<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
-    auto save_mean = std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                                    device_id, ScalarType::Float32);
-    auto save_invstd = std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                                      device_id, ScalarType::Float32);
+    auto y = make_intrusive<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
+    auto save_mean = make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)}, device_id,
+                                                  ScalarType::Float32);
+    auto save_invstd = make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)}, device_id,
+                                                    ScalarType::Float32);
 
     if (device_id == -1)
     {
@@ -612,12 +609,11 @@ NativeTensor::batchnorm(std::shared_ptr<NativeTensor> running_mean,
     return {(dtype == ScalarType::Float32) ? y : y->cast(dtype), save_mean, save_invstd};
 }
 
-std::tuple<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>>
-NativeTensor::batchnorm_backward(std::shared_ptr<NativeTensor> grad_out,
-                                 std::shared_ptr<NativeTensor> save_mean,
-                                 std::shared_ptr<NativeTensor> save_invstd,
-                                 std::shared_ptr<NativeTensor> gamma, float eps, bool need_dx,
+std::tuple<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::batchnorm_backward(IntrusivePtr<NativeTensor> grad_out,
+                                 IntrusivePtr<NativeTensor> save_mean,
+                                 IntrusivePtr<NativeTensor> save_invstd,
+                                 IntrusivePtr<NativeTensor> gamma, float eps, bool need_dx,
                                  bool need_dgamma, bool need_dbeta)
 {
     auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
@@ -633,16 +629,14 @@ NativeTensor::batchnorm_backward(std::shared_ptr<NativeTensor> grad_out,
         L *= static_cast<uint32_t>(x_c->shape[d]);
     }
 
-    auto dx = need_dx ? std::make_shared<NativeTensor>(x_c->shape, device_id, ScalarType::Float32)
+    auto dx = need_dx ? make_intrusive<NativeTensor>(x_c->shape, device_id, ScalarType::Float32)
                       : nullptr;
-    auto dgamma =
-        need_dgamma ? std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                                     device_id, ScalarType::Float32)
-                    : nullptr;
-    auto dbeta = need_dbeta
-                     ? std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                                      device_id, ScalarType::Float32)
-                     : nullptr;
+    auto dgamma = need_dgamma ? make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)},
+                                                             device_id, ScalarType::Float32)
+                              : nullptr;
+    auto dbeta = need_dbeta ? make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)},
+                                                           device_id, ScalarType::Float32)
+                            : nullptr;
 
     if (device_id == -1)
     {
@@ -701,14 +695,12 @@ NativeTensor::batchnorm_backward(std::shared_ptr<NativeTensor> grad_out,
         uint32_t training, has_affine, _pad;
     } pc{N, C, L, eps, 0.1f, 1u, gamma ? 1u : 0u, 0u};
 
-    auto sum_dy =
-        dbeta ? dbeta
-              : std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                               device_id, ScalarType::Float32);
-    auto sum_dy_xhat =
-        dgamma ? dgamma
-               : std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                                device_id, ScalarType::Float32);
+    auto sum_dy = dbeta ? dbeta
+                        : make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)}, device_id,
+                                                       ScalarType::Float32);
+    auto sum_dy_xhat = dgamma ? dgamma
+                              : make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)},
+                                                             device_id, ScalarType::Float32);
 
     VulkanPipelineManager::instance().dispatch(device_id, "batchnorm_backward_reduce",
                                                {g_c->gpu_buf(), x_c->gpu_buf(),
@@ -719,7 +711,8 @@ NativeTensor::batchnorm_backward(std::shared_ptr<NativeTensor> grad_out,
     if (need_dx)
     {
         auto stats_packed = cat_dim0({save_mean, save_invstd, sum_dy, sum_dy_xhat}, device_id);
-        auto gam_buf = gamma ? gamma->force_contiguous()->gpu_buf() : save_mean->gpu_buf();
+        auto gam_c = gamma ? gamma->force_contiguous() : nullptr;
+        VulkanBuffer *gam_buf = gam_c ? gam_c->gpu_buf() : save_mean->gpu_buf();
         uint32_t gx = (static_cast<uint32_t>(dx->numel) + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(device_id, "batchnorm_backward_dx",
                                                    {g_c->gpu_buf(), x_c->gpu_buf(),
@@ -731,9 +724,9 @@ NativeTensor::batchnorm_backward(std::shared_ptr<NativeTensor> grad_out,
     return {dx, dgamma, dbeta};
 }
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
-NativeTensor::groupnorm(uint32_t num_groups, std::shared_ptr<NativeTensor> gamma,
-                        std::shared_ptr<NativeTensor> beta, float eps)
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::groupnorm(uint32_t num_groups, IntrusivePtr<NativeTensor> gamma,
+                        IntrusivePtr<NativeTensor> beta, float eps)
 {
     auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
@@ -749,10 +742,9 @@ NativeTensor::groupnorm(uint32_t num_groups, std::shared_ptr<NativeTensor> gamma
         L *= static_cast<uint32_t>(x_c->shape[d]);
     }
 
-    auto y = std::make_shared<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
-    auto mean_invstd = std::make_shared<NativeTensor>(
-        std::vector<int64_t>{2 * static_cast<int64_t>(N * num_groups)}, device_id,
-        ScalarType::Float32);
+    auto y = make_intrusive<NativeTensor>(x_c->shape, device_id, ScalarType::Float32);
+    auto mean_invstd = make_intrusive<NativeTensor>(
+        ShapeVec{2 * static_cast<int64_t>(N * num_groups)}, device_id, ScalarType::Float32);
 
     if (device_id == -1)
     {
@@ -801,8 +793,10 @@ NativeTensor::groupnorm(uint32_t num_groups, std::shared_ptr<NativeTensor> gamma
         uint32_t has_affine;
     } pc{N, C, num_groups, L, eps, (gamma && beta) ? 1u : 0u};
 
-    auto gam_buf = gamma ? gamma->force_contiguous()->gpu_buf() : y->gpu_buf();
-    auto bet_buf = beta ? beta->force_contiguous()->gpu_buf() : y->gpu_buf();
+    auto gam_c = gamma ? gamma->force_contiguous() : nullptr;
+    auto bet_c = beta ? beta->force_contiguous() : nullptr;
+    VulkanBuffer *gam_buf = gam_c ? gam_c->gpu_buf() : y->gpu_buf();
+    VulkanBuffer *bet_buf = bet_c ? bet_c->gpu_buf() : y->gpu_buf();
     VulkanPipelineManager::instance().dispatch(
         device_id, "groupnorm_forward",
         {x_c->gpu_buf(), gam_buf, bet_buf, gam_buf, y->gpu_buf(), mean_invstd->gpu_buf()}, &pc,
@@ -811,12 +805,11 @@ NativeTensor::groupnorm(uint32_t num_groups, std::shared_ptr<NativeTensor> gamma
     return {(dtype == ScalarType::Float32) ? y : y->cast(dtype), mean_invstd};
 }
 
-std::tuple<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>,
-           std::shared_ptr<NativeTensor>>
-NativeTensor::groupnorm_backward(std::shared_ptr<NativeTensor> grad_out,
-                                 std::shared_ptr<NativeTensor> mean_invstd, uint32_t num_groups,
-                                 std::shared_ptr<NativeTensor> gamma, bool need_dx,
-                                 bool need_dgamma, bool need_dbeta)
+std::tuple<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::groupnorm_backward(IntrusivePtr<NativeTensor> grad_out,
+                                 IntrusivePtr<NativeTensor> mean_invstd, uint32_t num_groups,
+                                 IntrusivePtr<NativeTensor> gamma, bool need_dx, bool need_dgamma,
+                                 bool need_dbeta)
 {
     auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
@@ -831,16 +824,14 @@ NativeTensor::groupnorm_backward(std::shared_ptr<NativeTensor> grad_out,
         L *= static_cast<uint32_t>(x_c->shape[d]);
     }
 
-    auto dx = need_dx ? std::make_shared<NativeTensor>(x_c->shape, device_id, ScalarType::Float32)
+    auto dx = need_dx ? make_intrusive<NativeTensor>(x_c->shape, device_id, ScalarType::Float32)
                       : nullptr;
-    auto dgamma =
-        need_dgamma ? std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                                     device_id, ScalarType::Float32)
-                    : nullptr;
-    auto dbeta = need_dbeta
-                     ? std::make_shared<NativeTensor>(std::vector<int64_t>{static_cast<int64_t>(C)},
-                                                      device_id, ScalarType::Float32)
-                     : nullptr;
+    auto dgamma = need_dgamma ? make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)},
+                                                             device_id, ScalarType::Float32)
+                              : nullptr;
+    auto dbeta = need_dbeta ? make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)},
+                                                           device_id, ScalarType::Float32)
+                            : nullptr;
 
     if (device_id == -1)
     {
@@ -908,7 +899,8 @@ NativeTensor::groupnorm_backward(std::shared_ptr<NativeTensor> grad_out,
 
     if (need_dx)
     {
-        auto gam_buf = gamma ? gamma->force_contiguous()->gpu_buf() : x_c->gpu_buf();
+        auto gam_c = gamma ? gamma->force_contiguous() : nullptr;
+        VulkanBuffer *gam_buf = gam_c ? gam_c->gpu_buf() : x_c->gpu_buf();
         VulkanPipelineManager::instance().dispatch(device_id, "groupnorm_backward_dx",
                                                    {g_c->gpu_buf(), x_c->gpu_buf(), gam_buf,
                                                     mean_invstd->gpu_buf(), dx->gpu_buf(),

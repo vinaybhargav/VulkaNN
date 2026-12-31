@@ -3,8 +3,8 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
-                                                      std::shared_ptr<NativeTensor> other)
+IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
+                                                   IntrusivePtr<NativeTensor> other)
 {
     if (device_id != other->device_id)
     {
@@ -20,12 +20,12 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
         const BroadcastPlan plan =
             make_broadcast_plan(shape, strides, other->shape, other->strides);
         const ScalarType out_dt = is_comparison ? ScalarType::Float32 : common;
-        auto out = std::make_shared<NativeTensor>(plan.out_shape, -1, out_dt);
+        auto out = make_intrusive<NativeTensor>(plan.out_shape, -1, out_dt);
         if (out->numel == 0)
             return out;
 
         const size_t ndim = plan.out_shape.size();
-        std::vector<int64_t> coord(ndim, 0);
+        ShapeVec coord(ndim, 0);
         int64_t ia = static_cast<int64_t>(storage_offset);
         int64_t ib = static_cast<int64_t>(other->storage_offset);
 
@@ -87,7 +87,7 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
     bool same_shape = (shape == other->shape);
     if (same_shape && is_dense_zero_offset() && other->is_dense_zero_offset())
     {
-        auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+        auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
         if (out->numel == 0)
             return out;
         uint32_t num_vec4 = static_cast<uint32_t>(numel / 4);
@@ -140,7 +140,7 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
     // Fast path for contiguous shapes with storage_offset > 0 and arbitrary rank
     if (same_shape && is_contiguous() && other->is_contiguous())
     {
-        auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+        auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
         if (out->numel == 0)
             return out;
         struct
@@ -171,9 +171,9 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
     }
 
     // General broadcasting / strided path.
-    std::shared_ptr<NativeTensor> a_ready =
+    IntrusivePtr<NativeTensor> a_ready =
         all_strides_non_negative(strides) ? shared_from_this() : force_contiguous();
-    std::shared_ptr<NativeTensor> b_ready =
+    IntrusivePtr<NativeTensor> b_ready =
         all_strides_non_negative(other->strides) ? other : other->force_contiguous();
 
     BroadcastPlan plan =
@@ -190,9 +190,9 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
         }
     }
 
-    const std::vector<int64_t> &out_shape = plan.out_shape;
+    const ShapeVec &out_shape = plan.out_shape;
     const size_t max_ndim = out_shape.size();
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (out->numel == 0)
         return out;
 
@@ -232,8 +232,8 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
     return out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, float scalar_val,
-                                                             bool reverse)
+IntrusivePtr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, float scalar_val,
+                                                          bool reverse)
 {
     const bool is_comparison = (op_type == 7u || op_type == 8u || op_type == 9u || op_type == 14u ||
                                 op_type == 15u || op_type == 16u);
@@ -241,12 +241,12 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, f
     if (device_id == -1)
     {
         const ScalarType out_dt = is_comparison ? ScalarType::Float32 : dtype;
-        auto out = std::make_shared<NativeTensor>(shape, -1, out_dt);
+        auto out = make_intrusive<NativeTensor>(shape, -1, out_dt);
         if (out->numel == 0)
             return out;
 
         const size_t ndim = shape.size();
-        std::vector<int64_t> coord(ndim, 0);
+        ShapeVec coord(ndim, 0);
         int64_t ia = static_cast<int64_t>(storage_offset);
         if (dtype == ScalarType::Float32)
         {
@@ -288,7 +288,7 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, f
         if (op_type == 1u)
         {
             auto src = is_dense_zero_offset() ? shared_from_this() : force_contiguous();
-            auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+            auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
             if (out->numel == 0)
                 return out;
             struct
@@ -308,7 +308,7 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, f
         return scalar_t->binary_op(op_type, shared_from_this());
     }
 
-    auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (out->numel == 0)
         return out;
 
@@ -361,7 +361,7 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, f
     }
 
     // Non-contiguous or storage_offset > 0 scalar op via broadcast shader
-    std::shared_ptr<NativeTensor> src = shared_from_this();
+    IntrusivePtr<NativeTensor> src = shared_from_this();
     if (!is_contiguous() && (shape.size() > 6 || !all_strides_non_negative(strides)))
     {
         src = force_contiguous();
@@ -407,7 +407,7 @@ std::shared_ptr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, f
     return out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1, float p2)
+IntrusivePtr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1, float p2)
 {
     if (dtype != ScalarType::Float32)
     {
@@ -416,11 +416,11 @@ std::shared_ptr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1,
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(shape, -1, ScalarType::Float32);
+        auto out = make_intrusive<NativeTensor>(shape, -1, ScalarType::Float32);
         if (out->numel == 0)
             return out;
         const size_t ndim = shape.size();
-        std::vector<int64_t> coord(ndim, 0);
+        ShapeVec coord(ndim, 0);
         int64_t ia = static_cast<int64_t>(storage_offset);
         const float *in_ptr = cpu_f32();
         float *out_ptr = out->cpu_f32();
@@ -437,7 +437,7 @@ std::shared_ptr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1,
         return force_contiguous()->unary_op(op_type, p1, p2);
     }
 
-    auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (out->numel == 0)
         return out;
     uint32_t num_vec4 = static_cast<uint32_t>(numel / 4);
@@ -478,11 +478,11 @@ std::shared_ptr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1,
     return out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::autodiff_unary_fwd(uint32_t op_type, float param)
+IntrusivePtr<NativeTensor> NativeTensor::autodiff_unary_fwd(uint32_t op_type, float param)
 {
     auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
-    auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
         return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
 
@@ -536,16 +536,15 @@ std::shared_ptr<NativeTensor> NativeTensor::autodiff_unary_fwd(uint32_t op_type,
     return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::autodiff_unary_bwd(uint32_t op_type, std::shared_ptr<NativeTensor> grad_out,
-                                 float param)
+IntrusivePtr<NativeTensor>
+NativeTensor::autodiff_unary_bwd(uint32_t op_type, IntrusivePtr<NativeTensor> grad_out, float param)
 {
     auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
     auto g_c = (grad_out->dtype == ScalarType::Float32)
                    ? grad_out->force_contiguous()
                    : grad_out->cast(ScalarType::Float32)->force_contiguous();
-    auto dx = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto dx = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
         return (dtype == ScalarType::Float32) ? dx : dx->cast(dtype);
 
@@ -608,9 +607,8 @@ NativeTensor::autodiff_unary_bwd(uint32_t op_type, std::shared_ptr<NativeTensor>
     return (dtype == ScalarType::Float32) ? dx : dx->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::autodiff_binary_fwd(uint32_t op_type,
-                                                                std::shared_ptr<NativeTensor> other,
-                                                                float param)
+IntrusivePtr<NativeTensor>
+NativeTensor::autodiff_binary_fwd(uint32_t op_type, IntrusivePtr<NativeTensor> other, float param)
 {
     if (shape != other->shape || device_id != other->device_id)
     {
@@ -621,7 +619,7 @@ std::shared_ptr<NativeTensor> NativeTensor::autodiff_binary_fwd(uint32_t op_type
     auto b_c = (other->dtype == ScalarType::Float32)
                    ? other->force_contiguous()
                    : other->cast(ScalarType::Float32)->force_contiguous();
-    auto out = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
         return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
 
@@ -657,9 +655,9 @@ std::shared_ptr<NativeTensor> NativeTensor::autodiff_binary_fwd(uint32_t op_type
     return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
 }
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
-NativeTensor::autodiff_binary_bwd(uint32_t op_type, std::shared_ptr<NativeTensor> other,
-                                  std::shared_ptr<NativeTensor> grad_out, float param)
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
+NativeTensor::autodiff_binary_bwd(uint32_t op_type, IntrusivePtr<NativeTensor> other,
+                                  IntrusivePtr<NativeTensor> grad_out, float param)
 {
     auto a_c = (dtype == ScalarType::Float32) ? force_contiguous()
                                               : cast(ScalarType::Float32)->force_contiguous();
@@ -669,8 +667,8 @@ NativeTensor::autodiff_binary_bwd(uint32_t op_type, std::shared_ptr<NativeTensor
     auto g_c = (grad_out->dtype == ScalarType::Float32)
                    ? grad_out->force_contiguous()
                    : grad_out->cast(ScalarType::Float32)->force_contiguous();
-    auto da = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
-    auto db = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto da = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto db = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
         return {da, db};
 

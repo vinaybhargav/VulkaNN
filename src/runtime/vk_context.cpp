@@ -203,8 +203,7 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     }
 
     VkPhysicalDeviceCooperativeMatrix2FeaturesNV coopmat2_features{};
-    coopmat2_features.sType =
-        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
+    coopmat2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_FEATURES_NV;
     if (has_coopmat2_ext)
     {
         VkPhysicalDeviceFeatures2 test_feats{};
@@ -219,8 +218,7 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
             enabled_extensions.push_back("VK_NV_cooperative_matrix2");
 
             VkPhysicalDeviceCooperativeMatrix2PropertiesNV cm2_props{};
-            cm2_props.sType =
-                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_PROPERTIES_NV;
+            cm2_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_2_PROPERTIES_NV;
             VkPhysicalDeviceProperties2 props2{};
             props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
             props2.pNext = &cm2_props;
@@ -470,8 +468,8 @@ void VulkanDeviceContext::add_compute_barrier(VkCommandBuffer cmd)
 
 void VulkanDeviceContext::record_copy(VkBuffer src, VkBuffer dst, VkDeviceSize size_bytes,
                                       VkDeviceSize src_offset, VkDeviceSize dst_offset,
-                                      std::shared_ptr<VulkanBuffer> src_keep,
-                                      std::shared_ptr<VulkanBuffer> dst_keep)
+                                      IntrusivePtr<VulkanBuffer> src_keep,
+                                      IntrusivePtr<VulkanBuffer> dst_keep)
 {
     std::lock_guard<std::mutex> lock(submit_mutex);
 
@@ -524,9 +522,8 @@ VkCommandBuffer VulkanDeviceContext::active_graph_cmd() const
     return active_graph ? active_graph->cmd : VK_NULL_HANDLE;
 }
 
-void VulkanDeviceContext::finish_graph_dispatch(
-    const DescriptorAllocation &descriptor,
-    const std::vector<std::shared_ptr<VulkanBuffer>> &buffers)
+void VulkanDeviceContext::finish_graph_dispatch(const DescriptorAllocation &descriptor,
+                                                std::span<VulkanBuffer *const> buffers)
 {
     if (!active_graph)
         return;
@@ -534,10 +531,12 @@ void VulkanDeviceContext::finish_graph_dispatch(
     {
         active_graph->owned_descriptors.push_back(descriptor);
     }
-    if (!buffers.empty())
+    for (VulkanBuffer *b : buffers)
     {
-        active_graph->pinned_buffers.insert(active_graph->pinned_buffers.end(), buffers.begin(),
-                                            buffers.end());
+        if (b != nullptr)
+        {
+            active_graph->pinned_buffers.emplace_back(b);
+        }
     }
     ++active_graph->dispatches;
     dispatches_recorded.fetch_add(1, std::memory_order_relaxed);
@@ -593,13 +592,15 @@ void VulkanDeviceContext::open_batch_locked()
     ops_in_batch = 0;
 }
 
-void VulkanDeviceContext::finish_dispatch_locked(
-    const std::vector<std::shared_ptr<VulkanBuffer>> &buffers)
+void VulkanDeviceContext::finish_dispatch_locked(std::span<VulkanBuffer *const> buffers)
 {
     Slot &slot = slots[static_cast<size_t>(open_slot)];
-    if (!buffers.empty())
+    for (VulkanBuffer *b : buffers)
     {
-        slot.pending_buffers.insert(slot.pending_buffers.end(), buffers.begin(), buffers.end());
+        if (b != nullptr)
+        {
+            slot.pending_buffers.emplace_back(b);
+        }
     }
 
     ++ops_in_batch;

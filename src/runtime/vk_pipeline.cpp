@@ -371,7 +371,7 @@ VulkanPipelineManager::allocate_descriptor_set(const std::shared_ptr<VulkanDevic
 }
 
 void VulkanPipelineManager::dispatch(uint32_t device_id, const std::string &shader_name,
-                                     const std::vector<std::shared_ptr<VulkanBuffer>> &buffers,
+                                     std::span<VulkanBuffer *const> buffers,
                                      const void *push_constants, size_t push_constants_size,
                                      uint32_t group_count_x, uint32_t group_count_y,
                                      uint32_t group_count_z)

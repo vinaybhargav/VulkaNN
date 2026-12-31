@@ -177,15 +177,13 @@ inline float apply_unary_op(uint32_t op, float x, float p1 = 0.0f, float p2 = 0.
 // Broadcasting plan shared by the CPU fallback and the GPU broadcast kernel.
 struct BroadcastPlan
 {
-    std::vector<int64_t> out_shape;
-    std::vector<int64_t> strides_a;
-    std::vector<int64_t> strides_b;
+    ShapeVec out_shape;
+    ShapeVec strides_a;
+    ShapeVec strides_b;
 };
 
-inline BroadcastPlan make_broadcast_plan(const std::vector<int64_t> &a_shape,
-                                         const std::vector<int64_t> &a_strides,
-                                         const std::vector<int64_t> &b_shape,
-                                         const std::vector<int64_t> &b_strides)
+inline BroadcastPlan make_broadcast_plan(const ShapeVec &a_shape, const ShapeVec &a_strides,
+                                         const ShapeVec &b_shape, const ShapeVec &b_strides)
 {
     const size_t max_ndim = std::max(a_shape.size(), b_shape.size());
     if (max_ndim > 6)
@@ -204,8 +202,8 @@ inline BroadcastPlan make_broadcast_plan(const std::vector<int64_t> &a_shape,
         const int bi = static_cast<int>(b_shape.size()) - 1 - static_cast<int>(k);
         const size_t oi = max_ndim - 1 - k;
 
-        const int64_t dim_a = (ai >= 0) ? a_shape[ai] : 1;
-        const int64_t dim_b = (bi >= 0) ? b_shape[bi] : 1;
+        const int64_t dim_a = (ai >= 0) ? a_shape[static_cast<size_t>(ai)] : 1;
+        const int64_t dim_b = (bi >= 0) ? b_shape[static_cast<size_t>(bi)] : 1;
 
         if (dim_a != dim_b && dim_a != 1 && dim_b != 1)
         {
@@ -215,17 +213,15 @@ inline BroadcastPlan make_broadcast_plan(const std::vector<int64_t> &a_shape,
 
         plan.out_shape[oi] = std::max(dim_a, dim_b);
         if (ai >= 0 && dim_a > 1)
-            plan.strides_a[oi] = a_strides[ai];
+            plan.strides_a[oi] = a_strides[static_cast<size_t>(ai)];
         if (bi >= 0 && dim_b > 1)
-            plan.strides_b[oi] = b_strides[bi];
+            plan.strides_b[oi] = b_strides[static_cast<size_t>(bi)];
     }
     return plan;
 }
 
-inline bool compute_view_strides(const std::vector<int64_t> &old_shape,
-                                 const std::vector<int64_t> &old_strides, size_t numel,
-                                 const std::vector<int64_t> &new_shape,
-                                 std::vector<int64_t> &out_strides)
+inline bool compute_view_strides(const ShapeVec &old_shape, const ShapeVec &old_strides,
+                                 size_t numel, const ShapeVec &new_shape, ShapeVec &out_strides)
 {
     out_strides.assign(new_shape.size(), 0);
     if (numel == 0)
@@ -245,10 +241,10 @@ inline bool compute_view_strides(const std::vector<int64_t> &old_shape,
 
     struct Chunk
     {
-        int64_t size;
-        int64_t stride;
+        int64_t size = 0;
+        int64_t stride = 0;
     };
-    std::vector<Chunk> chunks;
+    SmallVec<Chunk, 6> chunks;
     for (int i = static_cast<int>(old_shape.size()) - 1; i >= 0; --i)
     {
         int64_t d = old_shape[static_cast<size_t>(i)];
@@ -261,12 +257,12 @@ inline bool compute_view_strides(const std::vector<int64_t> &old_shape,
         }
         else
         {
-            chunks.push_back({d, st});
+            chunks.push_back(Chunk{d, st});
         }
     }
     if (chunks.empty())
     {
-        chunks.push_back({1, 1});
+        chunks.push_back(Chunk{1, 1});
     }
 
     size_t chunk_idx = 0;
@@ -308,9 +304,9 @@ inline bool compute_view_strides(const std::vector<int64_t> &old_shape,
     return chunk_rem == 1 && (chunk_idx + 1 == chunks.size());
 }
 
-inline void advance_odometer(size_t ndim, const std::vector<int64_t> &shape,
-                             const std::vector<int64_t> &strides, std::vector<int64_t> &coord,
-                             int64_t &offset_accum)
+template <typename ShapeT, typename StrideT, typename CoordT>
+inline void advance_odometer(size_t ndim, const ShapeT &shape, const StrideT &strides,
+                             CoordT &coord, int64_t &offset_accum)
 {
     for (int d = static_cast<int>(ndim) - 1; d >= 0; --d)
     {
@@ -336,7 +332,7 @@ inline uint32_t packed_word_count(size_t num_elems, size_t elem_bytes)
     return static_cast<uint32_t>((num_elems + 3) / 4);
 }
 
-inline bool all_strides_non_negative(const std::vector<int64_t> &st)
+inline bool all_strides_non_negative(const ShapeVec &st)
 {
     for (int64_t v : st)
     {
@@ -356,12 +352,11 @@ inline int64_t normalize_dim(int64_t dim, int64_t ndim)
     return d;
 }
 
-inline std::vector<int64_t> align_strides_for_broadcast(const std::vector<int64_t> &src_shape,
-                                                        const std::vector<int64_t> &src_strides,
-                                                        const std::vector<int64_t> &target_shape)
+inline ShapeVec align_strides_for_broadcast(const ShapeVec &src_shape, const ShapeVec &src_strides,
+                                            const ShapeVec &target_shape)
 {
     const size_t ndim = target_shape.size();
-    std::vector<int64_t> out(ndim, 0);
+    ShapeVec out(ndim, 0);
     for (size_t k = 0; k < src_shape.size(); ++k)
     {
         const size_t si = src_shape.size() - 1 - k;
@@ -388,8 +383,7 @@ inline int reflect_index_cpu(int64_t c, int64_t len)
     return static_cast<int>(c);
 }
 
-inline std::shared_ptr<NativeTensor>
-ensure_int32_for_index(const std::shared_ptr<NativeTensor> &idx)
+inline IntrusivePtr<NativeTensor> ensure_int32_for_index(const IntrusivePtr<NativeTensor> &idx)
 {
     auto cont = idx->is_contiguous() ? idx : idx->contiguous();
     if (cont->dtype == ScalarType::Int32)
