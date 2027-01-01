@@ -4,46 +4,40 @@ VulkaNN: A High-Performance Pure Vulkan Deep Learning Library
 
 from __future__ import annotations
 
-import numpy as np
-from typing import Tuple, List, Union, Optional, Sequence
+import builtins as _builtins
+import math as _math
+import random as _random
+import threading
+from collections.abc import Sequence
+from typing import Any, List, Optional, Tuple, Union
 
+from . import _vulkann_backend as _backend
+from . import amp, debug, fft, linalg, nn, optim, quantization, utils
+from .autograd import backward, enable_grad, is_grad_enabled, no_grad
+from .graph import VulkanGraph, compile
+from .serialization import load_safetensors, save_safetensors
 from .tensor import (
-    Tensor,
     Device,
     DType,
-    parse_dtype,
-    get_default_device,
-    set_default_device,
-    resolve_device,
-    float32,
-    float16,
-    half,
+    Tensor,
     bfloat16,
+    byte,
+    float16,
+    float32,
+    get_default_device,
+    half,
     int32,
     int64,
     long,
-    bool_dtype as _bool_dtype,
+    parse_dtype,
+    resolve_device,
+    set_default_device,
     uint8,
-    byte,
 )
-from .autograd import no_grad, enable_grad, is_grad_enabled, backward
-from .graph import VulkanGraph, compile
+from .tensor import bool_dtype as _bool_dtype
 from .testing import gradcheck
-from . import amp
-from . import debug
-from . import nn
-from . import optim
-from . import utils
-from . import linalg
-from . import fft
-from . import quantization
-from .serialization import save_safetensors, load_safetensors
-from . import _vulkann_backend as _backend
 
-import builtins as _builtins
-import threading
-
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 _rng_lock = threading.Lock()
 _rng_seed: _builtins.int = 0x5DEECE66D
@@ -56,10 +50,10 @@ def manual_seed(seed: _builtins.int):
     with _rng_lock:
         _rng_seed = _builtins.int(seed) & 0xFFFFFFFFFFFFFFFF
         _rng_offset = 0
-    np.random.seed(_builtins.int(seed) & 0xFFFFFFFF)
+    _random.seed(_builtins.int(seed) & 0xFFFFFFFF)
 
 
-def _next_philox_state() -> Tuple[_builtins.int, _builtins.int]:
+def _next_philox_state() -> tuple[_builtins.int, _builtins.int]:
     global _rng_offset
     with _rng_lock:
         seed = _rng_seed
@@ -68,30 +62,34 @@ def _next_philox_state() -> Tuple[_builtins.int, _builtins.int]:
         return seed, off
 
 
-def device(d: Union[str, Device]) -> Device:
+def device(d: str | Device) -> Device:
     return Device(d)
 
 
 def tensor(
     data,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
     return Tensor(data, device=device, requires_grad=requires_grad, dtype=dtype)
 
 
-def from_numpy(
-    ndarray: np.ndarray, device: Optional[Union[str, Device]] = None, dtype=None
-) -> Tensor:
-    if not isinstance(ndarray, np.ndarray):
-        ndarray = np.asarray(ndarray)
+def from_numpy(ndarray: Any, device: str | Device | None = None, dtype=None) -> Tensor:
     return Tensor(ndarray, device=device, dtype=dtype)
+
+
+def from_dlpack(ext_tensor: Any, device: str | Device | None = None, dtype=None) -> Tensor:
+    """Import a tensor zero-copy/directly via DLPack or CPython Buffer Protocol."""
+    dev = resolve_device(device) if device is not None else resolve_device("cpu")
+    dt_name = parse_dtype(dtype).name if dtype is not None else ""
+    native = _backend.NativeTensor.from_buffer(ext_tensor, dev.device_id, dt_name)
+    return Tensor(native, device=dev)
 
 
 def empty(
     *shape,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -108,7 +106,7 @@ def empty(
 
 def zeros(
     *shape,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -119,7 +117,7 @@ def zeros(
 
 def ones(
     *shape,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -131,7 +129,7 @@ def ones(
 def full(
     shape,
     fill_value,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -151,7 +149,7 @@ def full(
 
 def zeros_like(
     t: Tensor,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -162,7 +160,7 @@ def zeros_like(
 
 def ones_like(
     t: Tensor,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -173,7 +171,7 @@ def ones_like(
 
 def empty_like(
     t: Tensor,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -185,7 +183,7 @@ def empty_like(
 def full_like(
     t: Tensor,
     fill_value,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -196,7 +194,7 @@ def full_like(
 
 def rand_like(
     t: Tensor,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -207,7 +205,7 @@ def rand_like(
 
 def randn_like(
     t: Tensor,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -219,8 +217,8 @@ def randn_like(
 def randint_like(
     t: Tensor,
     low: _builtins.int,
-    high: Optional[_builtins.int] = None,
-    device: Optional[Union[str, Device]] = None,
+    high: _builtins.int | None = None,
+    device: str | Device | None = None,
     dtype=None,
 ) -> Tensor:
     dev = device if device is not None else t.device
@@ -228,7 +226,7 @@ def randint_like(
     return randint(low, high, size=t.shape, device=dev, dtype=dt)
 
 
-def randperm(n: _builtins.int, device: Optional[Union[str, Device]] = None, dtype=None) -> Tensor:
+def randperm(n: _builtins.int, device: str | Device | None = None, dtype=None) -> Tensor:
     dt = parse_dtype(dtype) if dtype is not None else int64
     r = rand(_builtins.int(n), device=device, dtype=float32)
     _, idx = r.sort(dim=0, descending=False)
@@ -237,7 +235,7 @@ def randperm(n: _builtins.int, device: Optional[Union[str, Device]] = None, dtyp
 
 def randn(
     *shape,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -249,7 +247,7 @@ def randn(
 
 def rand(
     *shape,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -261,9 +259,9 @@ def rand(
 
 def randint(
     low: _builtins.int,
-    high: Optional[_builtins.int] = None,
-    size: Union[_builtins.int, Sequence[_builtins.int]] = (),
-    device: Optional[Union[str, Device]] = None,
+    high: _builtins.int | None = None,
+    size: _builtins.int | Sequence[_builtins.int] = (),
+    device: str | Device | None = None,
     requires_grad: _builtins.bool = False,
     dtype=None,
 ) -> Tensor:
@@ -283,46 +281,75 @@ def randint(
         out = floored.cast(dt)
         out.requires_grad = requires_grad
         return out
-    np_dt = dt.numpy_dtype if dt.numpy_dtype is not None else np.int64
-    arr = np.random.randint(low, high, size=size, dtype=np_dt)
-    return tensor(arr, device=device, requires_grad=requires_grad, dtype=dt)
+    total = 1
+    for d in size:
+        total *= _builtins.int(d)
+    vals = [_random.randrange(_builtins.int(low), _builtins.int(high)) for _ in range(total)]
+    t = tensor(vals, device=device, dtype=dt).reshape(*size)
+    t.requires_grad = requires_grad
+    return t
 
 
-def arange(
-    start, end=None, step=1, device: Optional[Union[str, Device]] = None, dtype=None
-) -> Tensor:
+def arange(start, end=None, step=1, device: str | Device | None = None, dtype=None) -> Tensor:
     dt = parse_dtype(dtype) if dtype is not None else float32
-    np_dt = dt.numpy_dtype if dt.numpy_dtype is not None else np.float32
     if end is None:
-        arr = np.arange(start, dtype=np_dt)
+        start_v, end_v = 0, start
     else:
-        arr = np.arange(start, end, step, dtype=np_dt)
-    return Tensor(arr, device=device, dtype=dt)
+        start_v, end_v = start, end
+    if (
+        isinstance(start_v, _builtins.int)
+        and isinstance(end_v, _builtins.int)
+        and isinstance(step, _builtins.int)
+    ):
+        vals = list(range(start_v, end_v, step))
+    else:
+        vals = []
+        cur = _builtins.float(start_v)
+        fend = _builtins.float(end_v)
+        fstep = _builtins.float(step)
+        if fstep > 0:
+            while cur < fend:
+                vals.append(cur)
+                cur += fstep
+        elif fstep < 0:
+            while cur > fend:
+                vals.append(cur)
+                cur += fstep
+        else:
+            raise ValueError("arange step must not be zero")
+    return Tensor(vals, device=device, dtype=dt)
 
 
 def linspace(
     start: _builtins.float,
     end: _builtins.float,
     steps: _builtins.int,
-    device: Optional[Union[str, Device]] = None,
+    device: str | Device | None = None,
     dtype=None,
 ) -> Tensor:
     dt = parse_dtype(dtype) if dtype is not None else float32
-    np_dt = dt.numpy_dtype if dt.numpy_dtype is not None else np.float32
-    arr = np.linspace(start, end, steps, dtype=np_dt)
-    return Tensor(arr, device=device, dtype=dt)
+    n = _builtins.int(steps)
+    if n <= 0:
+        vals = []
+    elif n == 1:
+        vals = [_builtins.float(start)]
+    else:
+        delta = (_builtins.float(end) - _builtins.float(start)) / (n - 1)
+        vals = [_builtins.float(start) + i * delta for i in range(n - 1)] + [_builtins.float(end)]
+    return Tensor(vals, device=device, dtype=dt)
 
 
 def eye(
     n: _builtins.int,
-    m: Optional[_builtins.int] = None,
-    device: Optional[Union[str, Device]] = None,
+    m: _builtins.int | None = None,
+    device: str | Device | None = None,
     dtype=None,
 ) -> Tensor:
     dt = parse_dtype(dtype) if dtype is not None else float32
-    np_dt = dt.numpy_dtype if dt.numpy_dtype is not None else np.float32
-    arr = np.eye(n, m, dtype=np_dt)
-    return Tensor(arr, device=device, dtype=dt)
+    rows = _builtins.int(n)
+    cols = rows if m is None else _builtins.int(m)
+    vals = [[1.0 if i == j else 0.0 for j in range(cols)] for i in range(rows)]
+    return Tensor(vals, device=device, dtype=dt)
 
 
 def matmul(a: Tensor, b: Tensor) -> Tensor:
@@ -496,8 +523,8 @@ def isfinite(x: Tensor) -> Tensor:
 def nan_to_num(
     x: Tensor,
     nan: _builtins.float = 0.0,
-    posinf: Optional[_builtins.float] = None,
-    neginf: Optional[_builtins.float] = None,
+    posinf: _builtins.float | None = None,
+    neginf: _builtins.float | None = None,
 ) -> Tensor:
     return x.nan_to_num(nan=nan, posinf=posinf, neginf=neginf)
 
@@ -599,27 +626,27 @@ def logical_xor(a: Tensor, b: Tensor) -> Tensor:
     return a.logical_xor(b)
 
 
-def min(x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False):
+def min(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False):
     if not isinstance(x, Tensor):
         return _builtins.min(x, dim) if dim is not None else _builtins.min(x)
     return x.min(dim=dim, keepdim=keepdim)
 
 
-def amin(x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False) -> Tensor:
+def amin(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False) -> Tensor:
     return x.amin(dim=dim, keepdim=keepdim)
 
 
-def amax(x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False) -> Tensor:
+def amax(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False) -> Tensor:
     return x.amax(dim=dim, keepdim=keepdim)
 
 
-def all(x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False):
+def all(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False):
     if not isinstance(x, Tensor):
         return _builtins.all(x)
     return x.all(dim=dim, keepdim=keepdim)
 
 
-def any(x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False):
+def any(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False):
     if not isinstance(x, Tensor):
         return _builtins.any(x)
     return x.any(dim=dim, keepdim=keepdim)
@@ -629,7 +656,7 @@ def argsort(x: Tensor, dim: _builtins.int = -1, descending: _builtins.bool = Fal
     return x.argsort(dim=dim, descending=descending)
 
 
-def squeeze(x: Tensor, dim: Optional[_builtins.int] = None) -> Tensor:
+def squeeze(x: Tensor, dim: _builtins.int | None = None) -> Tensor:
     return x.squeeze(dim) if dim is not None else x.squeeze()
 
 
@@ -657,21 +684,21 @@ def masked_fill(x: Tensor, mask: Tensor, value: _builtins.float) -> Tensor:
     return x.masked_fill(mask, value)
 
 
-def concat(tensors: List[Tensor], dim: _builtins.int = 0) -> Tensor:
+def concat(tensors: list[Tensor], dim: _builtins.int = 0) -> Tensor:
     return cat(tensors, dim=dim)
 
 
-def concatenate(tensors: List[Tensor], dim: _builtins.int = 0) -> Tensor:
+def concatenate(tensors: list[Tensor], dim: _builtins.int = 0) -> Tensor:
     return cat(tensors, dim=dim)
 
 
-def hstack(tensors: List[Tensor]) -> Tensor:
+def hstack(tensors: list[Tensor]) -> Tensor:
     if tensors[0].ndim == 1:
         return cat(tensors, dim=0)
     return cat(tensors, dim=1)
 
 
-def vstack(tensors: List[Tensor]) -> Tensor:
+def vstack(tensors: list[Tensor]) -> Tensor:
     t_list = [t.unsqueeze(0) if t.ndim == 1 else t for t in tensors]
     return cat(t_list, dim=0)
 
@@ -718,29 +745,25 @@ def log_softmax(x: Tensor, dim: int = -1) -> Tensor:
     return x.log_softmax(dim=dim)
 
 
-def clamp(x: Tensor, min: Optional[float] = None, max: Optional[float] = None) -> Tensor:
+def clamp(x: Tensor, min: float | None = None, max: float | None = None) -> Tensor:
     return x.clamp(min=min, max=max)
 
 
-def clip(x: Tensor, min: Optional[float] = None, max: Optional[float] = None) -> Tensor:
+def clip(x: Tensor, min: float | None = None, max: float | None = None) -> Tensor:
     return x.clamp(min=min, max=max)
 
 
-def sum(
-    x: Tensor, dim: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False
-) -> Tensor:
+def sum(x: Tensor, dim: int | tuple[int, ...] | None = None, keepdim: bool = False) -> Tensor:
     if not isinstance(x, Tensor):
         return _builtins.sum(x)
     return x.sum(dim=dim, keepdim=keepdim)
 
 
-def mean(
-    x: Tensor, dim: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False
-) -> Tensor:
+def mean(x: Tensor, dim: int | tuple[int, ...] | None = None, keepdim: bool = False) -> Tensor:
     return x.mean(dim=dim, keepdim=keepdim)
 
 
-def max(x: Tensor, dim: Optional[int] = None, keepdim: bool = False) -> Tensor:
+def max(x: Tensor, dim: int | None = None, keepdim: bool = False) -> Tensor:
     if not isinstance(x, Tensor):
         return _builtins.max(x, dim) if dim is not None else _builtins.max(x)
     return x.max(dim=dim, keepdim=keepdim)
@@ -822,30 +845,26 @@ def roll(x: Tensor, shifts, dims=None) -> Tensor:
 
 
 def repeat_interleave(
-    x: Tensor, repeats: _builtins.int, dim: Optional[_builtins.int] = None
+    x: Tensor, repeats: _builtins.int, dim: _builtins.int | None = None
 ) -> Tensor:
     return x.repeat_interleave(repeats, dim=dim)
 
 
-def argmax(
-    x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False
-) -> Tensor:
+def argmax(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False) -> Tensor:
     return x.argmax(dim=dim, keepdim=keepdim)
 
 
-def argmin(
-    x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False
-) -> Tensor:
+def argmin(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False) -> Tensor:
     return x.argmin(dim=dim, keepdim=keepdim)
 
 
-def prod(x: Tensor, dim: Optional[_builtins.int] = None, keepdim: _builtins.bool = False) -> Tensor:
+def prod(x: Tensor, dim: _builtins.int | None = None, keepdim: _builtins.bool = False) -> Tensor:
     return x.prod(dim=dim, keepdim=keepdim)
 
 
 def var(
     x: Tensor,
-    dim: Optional[Union[_builtins.int, Tuple[_builtins.int, ...]]] = None,
+    dim: _builtins.int | tuple[_builtins.int, ...] | None = None,
     unbiased: _builtins.bool = True,
     keepdim: _builtins.bool = False,
 ) -> Tensor:
@@ -854,7 +873,7 @@ def var(
 
 def std(
     x: Tensor,
-    dim: Optional[Union[_builtins.int, Tuple[_builtins.int, ...]]] = None,
+    dim: _builtins.int | tuple[_builtins.int, ...] | None = None,
     unbiased: _builtins.bool = True,
     keepdim: _builtins.bool = False,
 ) -> Tensor:
@@ -864,7 +883,7 @@ def std(
 def norm(
     x: Tensor,
     p: _builtins.float = 2.0,
-    dim: Optional[Union[_builtins.int, Tuple[_builtins.int, ...]]] = None,
+    dim: _builtins.int | tuple[_builtins.int, ...] | None = None,
     keepdim: _builtins.bool = False,
 ) -> Tensor:
     return x.norm(p=p, dim=dim, keepdim=keepdim)
@@ -915,7 +934,7 @@ def snake_sinc(x: Tensor, a: _builtins.float = 1.0, eps: _builtins.float = 1e-9)
 
 
 def selective_scan(
-    u: Tensor, delta: Tensor, A: Tensor, B: Tensor, C: Tensor, D: Optional[Tensor] = None
+    u: Tensor, delta: Tensor, A: Tensor, B: Tensor, C: Tensor, D: Tensor | None = None
 ) -> Tensor:
     from .nn import functional as _F
 
@@ -923,11 +942,11 @@ def selective_scan(
 
 
 def quantize(
-    model: "nn.Module",
+    model: nn.Module,
     bits: _builtins.int = 4,
     group_size: _builtins.int = 64,
     inplace: _builtins.bool = False,
-) -> "nn.Module":
+) -> nn.Module:
     """
     One-line weight quantization helper: recursively replaces every `nn.Linear` layer
     (whose `in_features` is divisible by `group_size` or `8`) in `model` with a
@@ -937,7 +956,7 @@ def quantize(
 
     target = model if inplace else copy.deepcopy(model)
 
-    def _replace(mod: "nn.Module"):
+    def _replace(mod: nn.Module):
         for name, child in list(mod._modules.items()):
             if child is None:
                 continue
@@ -964,7 +983,7 @@ def quantize(
 
 
 def cat(
-    tensors: List[Tensor], dim: _builtins.int = 0, device: Optional[Union[str, Device]] = None
+    tensors: list[Tensor], dim: _builtins.int = 0, device: str | Device | None = None
 ) -> Tensor:
     if not tensors:
         raise ValueError("cat expects a non-empty list of tensors")
@@ -999,7 +1018,7 @@ def cat(
     return out
 
 
-def stack(tensors: List[Tensor], dim: int = 0) -> Tensor:
+def stack(tensors: list[Tensor], dim: int = 0) -> Tensor:
     expanded = [t.unsqueeze(dim) for t in tensors]
     return cat(expanded, dim=dim)
 
@@ -1104,7 +1123,7 @@ class _VulkanInfo:
         return _backend.get_all_devices()
 
     @staticmethod
-    def synchronize(device_id: Union[_builtins.int, str, Device] = 0):
+    def synchronize(device_id: _builtins.int | str | Device = 0):
         if isinstance(device_id, (str, Device)):
             dev = Device(device_id)
             if dev.type == "cpu":
@@ -1183,10 +1202,10 @@ class _VulkanInfo:
     def compute_split_sizes(
         cls,
         batch_size: _builtins.int,
-        device_ids: Optional[List[Union[str, Device]]] = None,
-        weights: Optional[List[_builtins.float]] = None,
+        device_ids: list[str | Device] | None = None,
+        weights: list[_builtins.float] | None = None,
         min_chunk: _builtins.int = 1,
-    ) -> List[_builtins.int]:
+    ) -> list[_builtins.int]:
         """Partitions `batch_size` across `device_ids` proportional to measured TFLOPS."""
         if device_ids is None:
             device_ids = [f"vk:{i}" for i in range(cls.device_count())]

@@ -5,6 +5,7 @@ import vulkann.optim as optim
 from vulkann.optim import lr_scheduler
 import tempfile
 import os
+from test_settings import PREFERRED_VK_DEVICE as VK_DEV, SECONDARY_VK_DEVICE
 
 
 def test_lr_schedulers():
@@ -30,8 +31,8 @@ def test_lr_schedulers():
 
 
 def test_clip_grad_norm():
-    p1 = torch.tensor([1.0, 2.0], requires_grad=True, device="vk:0")
-    p2 = torch.tensor([3.0, 4.0], requires_grad=True, device="vk:0")
+    p1 = torch.tensor([1.0, 2.0], requires_grad=True, device=VK_DEV)
+    p2 = torch.tensor([3.0, 4.0], requires_grad=True, device=VK_DEV)
     loss = (p1 * p1 + p2 * p2).sum()
     loss.backward()
 
@@ -46,16 +47,16 @@ def test_clip_grad_norm():
 
 def test_safetensors_roundtrip():
     tensors = {
-        "weight": torch.randn(8, 16, device="vk:0"),
-        "bias": torch.randn(8, device="vk:0"),
-        "count": torch.tensor([1, 2, 3, 4], dtype=torch.int64, device="vk:0"),
+        "weight": torch.randn(8, 16, device=VK_DEV),
+        "bias": torch.randn(8, device=VK_DEV),
+        "count": torch.tensor([1, 2, 3, 4], dtype=torch.int64, device=VK_DEV),
     }
     with tempfile.TemporaryDirectory() as tmpdir:
         path = os.path.join(tmpdir, "model.safetensors")
         torch.save_safetensors(tensors, path, metadata={"format": "pt"})
         assert os.path.exists(path)
 
-        target_dev = "vk:1" if torch.vulkan.device_count() >= 2 else "vk:0"
+        target_dev = SECONDARY_VK_DEVICE if torch.vulkan.device_count() >= 2 else VK_DEV
         loaded = torch.load_safetensors(path, device=target_dev)
         assert set(loaded.keys()) == set(tensors.keys())
         assert torch.allclose(loaded["weight"].cpu(), tensors["weight"].cpu())

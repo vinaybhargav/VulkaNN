@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 import vulkann as torch
+from test_settings import GPU_DEVICES, PREFERRED_VK_DEVICE as VK_DEV
 
-GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
 HAS_GPU = bool(GPU_DEVICES)
 
 
@@ -22,7 +22,7 @@ def _rand(shape, seed=0):
 @pytest.mark.skipif(not HAS_GPU, reason="requires a Vulkan device")
 def test_few_ops_batched_together_are_correct():
     x_np = _rand((32, 32), 1)
-    x = torch.tensor(x_np, device="vk:0")
+    x = torch.tensor(x_np, device=VK_DEV)
     y = x
     for _ in range(50):
         y = y + 0.25
@@ -33,7 +33,7 @@ def test_few_ops_batched_together_are_correct():
 def test_many_ops_cross_the_batch_boundary():
     """More dispatches than kMaxOpsPerBatch must still be ordered correctly."""
     x_np = _rand((64,), 2)
-    x = torch.tensor(x_np, device="vk:0")
+    x = torch.tensor(x_np, device=VK_DEV)
     y = x
     for _ in range(600):
         y = y + 1.0
@@ -43,7 +43,7 @@ def test_many_ops_cross_the_batch_boundary():
 @pytest.mark.skipif(not HAS_GPU, reason="requires a Vulkan device")
 def test_descriptor_pool_pressure():
     """Exceed the pending-descriptor threshold and stay correct."""
-    x = torch.tensor(np.zeros(64, np.float32), device="vk:0")
+    x = torch.tensor(np.zeros(64, np.float32), device=VK_DEV)
     y = x
     for _ in range(1500):
         y = y + 1.0
@@ -54,7 +54,7 @@ def test_descriptor_pool_pressure():
 def test_host_read_forces_completion():
     """Reading a tensor must observe every op recorded before it."""
     x_np = _rand((16,), 3)
-    x = torch.tensor(x_np, device="vk:0")
+    x = torch.tensor(x_np, device=VK_DEV)
 
     y = x * 2.0
     mid = y.numpy()  # must flush the open batch
@@ -68,11 +68,11 @@ def test_host_read_forces_completion():
 def test_recycled_buffers_do_not_leak_stale_values():
     """A pooled buffer handed to a new tensor must not carry old contents."""
     for _ in range(50):
-        filled = torch.ones(1024, device="vk:0")
+        filled = torch.ones(1024, device=VK_DEV)
         assert float(filled.numpy().sum()) == 1024.0
         del filled
 
-        fresh = torch.zeros(1024, device="vk:0")
+        fresh = torch.zeros(1024, device=VK_DEV)
         assert float(fresh.numpy().sum()) == 0.0
         del fresh
 
@@ -80,7 +80,7 @@ def test_recycled_buffers_do_not_leak_stale_values():
 @pytest.mark.skipif(not HAS_GPU, reason="requires a Vulkan device")
 def test_allocation_churn_stays_correct():
     for i in range(100):
-        t = torch.randn(256, device="vk:0") * 2.0
+        t = torch.randn(256, device=VK_DEV) * 2.0
         assert np.isfinite(t.numpy()).all(), f"corrupt tensor at iteration {i}"
 
 
@@ -96,7 +96,7 @@ def test_concurrent_threads_share_one_device():
 
     def work(k):
         try:
-            x = torch.tensor(np.full(256, float(k), np.float32), device="vk:0")
+            x = torch.tensor(np.full(256, float(k), np.float32), device=VK_DEV)
             y = x
             for _ in range(100):
                 y = y + 1.0
@@ -142,7 +142,7 @@ def test_concurrent_threads_on_separate_devices():
 @pytest.mark.skipif(len(GPU_DEVICES) < 2, reason="requires two Vulkan devices")
 def test_cross_device_transfer_is_ordered():
     x_np = _rand((64, 64), 4)
-    x = torch.tensor(x_np, device="vk:0")
+    x = torch.tensor(x_np, device=VK_DEV)
     # Queue up work, then transfer without an explicit synchronise.
     y = x * 2.0
     moved = y.to("vk:1")
@@ -155,10 +155,10 @@ def test_train_step_with_batched_backward():
     import vulkann.nn as nn
     import vulkann.optim as optim
 
-    model = nn.Sequential(nn.Linear(16, 16), nn.ReLU(), nn.Linear(16, 4)).to("vk:0")
+    model = nn.Sequential(nn.Linear(16, 16), nn.ReLU(), nn.Linear(16, 4)).to(VK_DEV)
     opt = optim.SGD(model.parameters(), lr=0.1)
-    x = torch.tensor(_rand((8, 16), 5), device="vk:0")
-    y = torch.tensor(np.zeros(8, np.float32), device="vk:0")
+    x = torch.tensor(_rand((8, 16), 5), device=VK_DEV)
+    y = torch.tensor(np.zeros(8, np.float32), device=VK_DEV)
     crit = nn.CrossEntropyLoss()
 
     first = None

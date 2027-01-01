@@ -1,14 +1,15 @@
 import pytest
 import numpy as np
 import vulkann as torch
+from test_settings import PREFERRED_VK_DEVICE as VK_DEV
 
 
 def test_basic_arithmetic():
     a_np = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
     b_np = np.array([[5.0, 6.0], [7.0, 8.0]], dtype=np.float32)
 
-    a = torch.tensor(a_np, device="vk:0")
-    b = torch.tensor(b_np, device="vk:0")
+    a = torch.tensor(a_np, device=VK_DEV)
+    b = torch.tensor(b_np, device=VK_DEV)
 
     np.testing.assert_allclose((a + b).numpy(), a_np + b_np)
     np.testing.assert_allclose((a - b).numpy(), a_np - b_np)
@@ -21,8 +22,8 @@ def test_broadcasting():
     a_np = np.random.randn(4, 1, 8).astype(np.float32)
     b_np = np.random.randn(1, 6, 8).astype(np.float32)
 
-    a = torch.tensor(a_np, device="vk:0")
-    b = torch.tensor(b_np, device="vk:0")
+    a = torch.tensor(a_np, device=VK_DEV)
+    b = torch.tensor(b_np, device=VK_DEV)
 
     c = a + b
     assert c.shape == (4, 6, 8)
@@ -33,8 +34,8 @@ def test_matmul():
     a_np = np.random.randn(64, 48).astype(np.float32)
     b_np = np.random.randn(48, 32).astype(np.float32)
 
-    a = torch.tensor(a_np, device="vk:0")
-    b = torch.tensor(b_np, device="vk:0")
+    a = torch.tensor(a_np, device=VK_DEV)
+    b = torch.tensor(b_np, device=VK_DEV)
 
     c = a @ b
     assert c.shape == (64, 32)
@@ -43,7 +44,7 @@ def test_matmul():
 
 def test_activations():
     x_np = np.linspace(-3.0, 3.0, 100, dtype=np.float32)
-    x = torch.tensor(x_np, device="vk:0")
+    x = torch.tensor(x_np, device=VK_DEV)
 
     # ReLU
     np.testing.assert_allclose(x.relu().numpy(), np.maximum(x_np, 0.0))
@@ -58,14 +59,14 @@ def test_activations():
 
     # Exp & Log
     pos_np = np.linspace(0.1, 5.0, 50, dtype=np.float32)
-    pos = torch.tensor(pos_np, device="vk:0")
+    pos = torch.tensor(pos_np, device=VK_DEV)
     np.testing.assert_allclose(pos.exp().numpy(), np.exp(pos_np), rtol=1e-4, atol=1e-4)
     np.testing.assert_allclose(pos.log().numpy(), np.log(pos_np), rtol=1e-4, atol=1e-4)
 
 
 def test_reductions():
     x_np = np.random.randn(10, 20).astype(np.float32)
-    x = torch.tensor(x_np, device="vk:0")
+    x = torch.tensor(x_np, device=VK_DEV)
 
     # Total sum
     np.testing.assert_allclose(x.sum().item(), np.sum(x_np), rtol=1e-4, atol=1e-4)
@@ -79,7 +80,7 @@ def test_reductions():
 
 def test_softmax():
     x_np = np.random.randn(8, 16).astype(np.float32)
-    x = torch.tensor(x_np, device="vk:0")
+    x = torch.tensor(x_np, device=VK_DEV)
 
     sm = x.softmax(dim=-1).numpy()
     np.testing.assert_allclose(np.sum(sm, axis=-1), np.ones(8), rtol=1e-4, atol=1e-4)

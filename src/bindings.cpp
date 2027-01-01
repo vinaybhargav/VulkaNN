@@ -320,6 +320,293 @@ ContigCpuArray ensure_contiguous_array_for_dtype(nb::handle obj, ScalarType targ
     return nb::cast<ContigCpuArray>(keep_alive_holder);
 }
 
+double read_dlpack_elem_as_double(const uint8_t *ptr, const nb::dlpack::dtype &dt)
+{
+    const auto code = static_cast<nb::dlpack::dtype_code>(dt.code);
+    if (code == nb::dlpack::dtype_code::Float)
+    {
+        if (dt.bits == 32)
+        {
+            float v = 0.0f;
+            std::memcpy(&v, ptr, 4);
+            return static_cast<double>(v);
+        }
+        if (dt.bits == 64)
+        {
+            double v = 0.0;
+            std::memcpy(&v, ptr, 8);
+            return v;
+        }
+        if (dt.bits == 16)
+        {
+            uint16_t v = 0;
+            std::memcpy(&v, ptr, 2);
+            return static_cast<double>(fp16_to_fp32(v));
+        }
+    }
+    else if (code == nb::dlpack::dtype_code::Int)
+    {
+        if (dt.bits == 32)
+        {
+            int32_t v = 0;
+            std::memcpy(&v, ptr, 4);
+            return static_cast<double>(v);
+        }
+        if (dt.bits == 64)
+        {
+            int64_t v = 0;
+            std::memcpy(&v, ptr, 8);
+            return static_cast<double>(v);
+        }
+        if (dt.bits == 16)
+        {
+            int16_t v = 0;
+            std::memcpy(&v, ptr, 2);
+            return static_cast<double>(v);
+        }
+        if (dt.bits == 8)
+        {
+            return static_cast<double>(*reinterpret_cast<const int8_t *>(ptr));
+        }
+    }
+    else if (code == nb::dlpack::dtype_code::UInt)
+    {
+        if (dt.bits == 8)
+        {
+            return static_cast<double>(*ptr);
+        }
+        if (dt.bits == 16)
+        {
+            uint16_t v = 0;
+            std::memcpy(&v, ptr, 2);
+            return static_cast<double>(v);
+        }
+        if (dt.bits == 32)
+        {
+            uint32_t v = 0;
+            std::memcpy(&v, ptr, 4);
+            return static_cast<double>(v);
+        }
+        if (dt.bits == 64)
+        {
+            uint64_t v = 0;
+            std::memcpy(&v, ptr, 8);
+            return static_cast<double>(v);
+        }
+    }
+    else if (code == nb::dlpack::dtype_code::Bool)
+    {
+        return (*ptr != 0) ? 1.0 : 0.0;
+    }
+    throw std::runtime_error("Unsupported buffer/DLPack element dtype");
+}
+
+IntrusivePtr<NativeTensor> native_from_cpu_ndarray(const AnyCpuArray &arr, int device_id,
+                                                   const std::string &target_dtype)
+{
+    ShapeVec shape(arr.ndim());
+    size_t total_elems = 1;
+    for (size_t i = 0; i < arr.ndim(); ++i)
+    {
+        shape[i] = static_cast<int64_t>(arr.shape(i));
+        total_elems *= arr.shape(i);
+    }
+
+    ScalarType dt = ScalarType::Float32;
+    bool needs_cast = false;
+    if (target_dtype.empty())
+    {
+        infer_scalar_type_from_dlpack(arr.dtype(), dt, needs_cast);
+    }
+    else
+    {
+        dt = parse_dtype(target_dtype);
+    }
+
+    if (total_elems == 0)
+    {
+        nb::gil_scoped_release release;
+        return NativeTensor::create(shape, device_id, dt);
+    }
+
+    // Fast path: C-contiguous matching dtype (not BFloat16)
+    bool is_c_contig = true;
+    int64_t expected_stride = 1;
+    for (int i = static_cast<int>(arr.ndim()) - 1; i >= 0; --i)
+    {
+        const size_t ui = static_cast<size_t>(i);
+        if (arr.shape(ui) != 1 && arr.stride(ui) != expected_stride)
+        {
+            is_c_contig = false;
+            break;
+        }
+        expected_stride *= static_cast<int64_t>(arr.shape(ui));
+    }
+
+    if (is_c_contig && arr.dtype() == scalar_type_to_dlpack(dt) && dt != ScalarType::BFloat16)
+    {
+        const void *ptr = arr.data();
+        const size_t bytes = total_elems * element_size(dt);
+        nb::gil_scoped_release release;
+        return NativeTensor::from_raw_bytes(ptr, bytes, shape, device_id, dt);
+    }
+
+    // General strided/cast path (zero NumPy dependency)
+    const uint8_t *src_base = static_cast<const uint8_t *>(arr.data());
+    const size_t src_itemsize = arr.itemsize();
+    const nb::dlpack::dtype src_dt = arr.dtype();
+    const size_t ndim = arr.ndim();
+    std::vector<uint8_t> packed(total_elems * element_size(dt));
+
+    SmallVec<size_t, 6> coord(ndim, 0);
+    int64_t elem_off = 0;
+    for (size_t n = 0; n < total_elems; ++n)
+    {
+        const uint8_t *src_ptr = src_base + elem_off * static_cast<int64_t>(src_itemsize);
+        const double val = read_dlpack_elem_as_double(src_ptr, src_dt);
+        write_scalar_from_double(packed.data(), n, dt, val);
+
+        for (int d = static_cast<int>(ndim) - 1; d >= 0; --d)
+        {
+            const size_t ud = static_cast<size_t>(d);
+            elem_off += arr.stride(ud);
+            if (++coord[ud] < arr.shape(ud))
+            {
+                break;
+            }
+            elem_off -= arr.stride(ud) * static_cast<int64_t>(arr.shape(ud));
+            coord[ud] = 0;
+        }
+    }
+
+    nb::gil_scoped_release release;
+    return NativeTensor::from_raw_bytes(packed.data(), packed.size(), shape, device_id, dt);
+}
+
+void inspect_py_sequence(PyObject *obj, size_t depth, ShapeVec &shape, bool &all_bool)
+{
+    if (PyBool_Check(obj))
+    {
+        return;
+    }
+    if (PyLong_Check(obj) || PyFloat_Check(obj))
+    {
+        all_bool = false;
+        return;
+    }
+    if (!PyList_Check(obj) && !PyTuple_Check(obj))
+    {
+        throw std::runtime_error("Unsupported element type inside tensor data sequence");
+    }
+    const Py_ssize_t len = PySequence_Fast_GET_SIZE(obj);
+    if (depth == shape.size())
+    {
+        shape.push_back(static_cast<int64_t>(len));
+    }
+    else if (shape[depth] != static_cast<int64_t>(len))
+    {
+        throw std::runtime_error("Inconsistent nested sequence shape in tensor()");
+    }
+    PyObject **items = PySequence_Fast_ITEMS(obj);
+    for (Py_ssize_t i = 0; i < len; ++i)
+    {
+        inspect_py_sequence(items[i], depth + 1, shape, all_bool);
+    }
+}
+
+void flatten_py_sequence(PyObject *obj, ScalarType dt, uint8_t *dst, size_t &cursor)
+{
+    if (PyBool_Check(obj))
+    {
+        write_scalar_from_double(dst, cursor++, dt, (obj == Py_True) ? 1.0 : 0.0);
+        return;
+    }
+    if (PyLong_Check(obj))
+    {
+        if (dt == ScalarType::Int64)
+        {
+            int64_t iv = static_cast<int64_t>(PyLong_AsLongLong(obj));
+            if (iv == -1 && PyErr_Occurred())
+                nb::raise_python_error();
+            std::memcpy(dst + (cursor++) * 8, &iv, 8);
+        }
+        else if (dt == ScalarType::Int32)
+        {
+            int32_t iv = static_cast<int32_t>(PyLong_AsLongLong(obj));
+            if (iv == -1 && PyErr_Occurred())
+                nb::raise_python_error();
+            std::memcpy(dst + (cursor++) * 4, &iv, 4);
+        }
+        else
+        {
+            double dv = PyLong_AsDouble(obj);
+            if (dv == -1.0 && PyErr_Occurred())
+                nb::raise_python_error();
+            write_scalar_from_double(dst, cursor++, dt, dv);
+        }
+        return;
+    }
+    if (PyFloat_Check(obj))
+    {
+        double dv = PyFloat_AS_DOUBLE(obj);
+        write_scalar_from_double(dst, cursor++, dt, dv);
+        return;
+    }
+    PyObject *fast = PySequence_Fast(obj, "Expected list or tuple");
+    if (!fast)
+        nb::raise_python_error();
+    const Py_ssize_t len = PySequence_Fast_GET_SIZE(fast);
+    PyObject **items = PySequence_Fast_ITEMS(fast);
+    for (Py_ssize_t i = 0; i < len; ++i)
+    {
+        flatten_py_sequence(items[i], dt, dst, cursor);
+    }
+    Py_DECREF(fast);
+}
+
+IntrusivePtr<NativeTensor> native_from_py_data(nb::object obj, int device_id,
+                                               const std::string &target_dtype)
+{
+    // 1. Zero-copy / direct C++20 Buffer Protocol & CPU DLPack path
+    AnyCpuArray cpu_arr;
+    if (nb::try_cast<AnyCpuArray>(obj, cpu_arr, false))
+    {
+        return native_from_cpu_ndarray(cpu_arr, device_id, target_dtype);
+    }
+
+    // 2. Python scalar or nested list/tuple path (zero NumPy dependency)
+    PyObject *raw = obj.ptr();
+    if (!PyBool_Check(raw) && !PyLong_Check(raw) && !PyFloat_Check(raw) && !PyList_Check(raw) &&
+        !PyTuple_Check(raw))
+    {
+        nb::raise_type_error("Unsupported data type for Tensor");
+    }
+
+    ShapeVec shape;
+    bool all_bool = true;
+    inspect_py_sequence(raw, 0, shape, all_bool);
+
+    ScalarType dt = target_dtype.empty() ? (all_bool ? ScalarType::Bool : ScalarType::Float32)
+                                         : parse_dtype(target_dtype);
+    size_t total_elems = 1;
+    for (int64_t d : shape)
+    {
+        total_elems *= static_cast<size_t>(d);
+    }
+    if (total_elems == 0)
+    {
+        nb::gil_scoped_release release;
+        return NativeTensor::create(shape, device_id, dt);
+    }
+
+    std::vector<uint8_t> packed(total_elems * element_size(dt));
+    size_t cursor = 0;
+    flatten_py_sequence(raw, dt, packed.data(), cursor);
+
+    nb::gil_scoped_release release;
+    return NativeTensor::from_raw_bytes(packed.data(), packed.size(), shape, device_id, dt);
+}
+
 } // namespace
 
 NB_MODULE(_vulkann_backend, m)
@@ -784,6 +1071,64 @@ NB_MODULE(_vulkann_backend, m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("sort_topk", &NativeTensor::sort_topk, nb::arg("dim"), nb::arg("k") = -1,
              nb::arg("descending") = true, nb::call_guard<nb::gil_scoped_release>())
+        .def("to_memview",
+             [](const IntrusivePtr<NativeTensor> &self) -> nb::ndarray<nb::memview>
+             {
+                 if (self->device_id != -1)
+                 {
+                     throw std::runtime_error(
+                         "Buffer protocol / memoryview is only supported for CPU tensors; call "
+                         ".cpu() first");
+                 }
+                 if (self->dtype == ScalarType::BFloat16)
+                 {
+                     throw std::runtime_error(
+                         "bfloat16 does not have a standard PEP 3118 buffer format");
+                 }
+                 SmallVec<size_t, 6> py_shape(self->shape.size());
+                 SmallVec<int64_t, 6> py_strides(self->strides.size());
+                 for (size_t i = 0; i < self->shape.size(); ++i)
+                 {
+                     py_shape[i] = static_cast<size_t>(self->shape[i]);
+                     py_strides[i] = self->strides[i];
+                 }
+                 NativeTensor *raw_ptr = self.get();
+                 raw_ptr->add_ref();
+                 nb::capsule owner(raw_ptr, [](void *p) noexcept
+                                   { static_cast<NativeTensor *>(p)->release_ref(); });
+                 void *data = reinterpret_cast<void *>(self->data_ptr());
+                 return nb::ndarray<nb::memview>(data, py_shape.size(), py_shape.data(), owner,
+                                                 py_strides.data(),
+                                                 scalar_type_to_dlpack(self->dtype));
+             })
+        .def_static("from_buffer", &native_from_py_data, nb::arg("data"), nb::arg("device_id") = 0,
+                    nb::arg("dtype") = "")
+        .def_static("from_py_data", &native_from_py_data, nb::arg("data"),
+                    nb::arg("device_id") = 0, nb::arg("dtype") = "")
+        .def("raw_bytes",
+             [](const NativeTensor &self) -> nb::bytes
+             {
+                 const size_t bytes = self.nbytes();
+                 std::string buf(bytes, '\0');
+                 if (bytes > 0)
+                 {
+                     nb::gil_scoped_release release;
+                     self.to_raw_bytes(buf.data(), bytes);
+                 }
+                 return nb::bytes(buf.data(), bytes);
+             })
+        .def_static(
+            "from_raw_bytes",
+            [](nb::bytes raw, const ShapeVec &shape, int device_id, const std::string &dt_str)
+            {
+                const char *ptr = raw.c_str();
+                const size_t len = raw.size();
+                ScalarType dt = parse_dtype(dt_str);
+                nb::gil_scoped_release release;
+                return NativeTensor::from_raw_bytes(ptr, len, shape, device_id, dt);
+            },
+            nb::arg("raw"), nb::arg("shape"), nb::arg("device_id") = 0,
+            nb::arg("dtype") = "float32")
         .def("to_numpy",
              [](const NativeTensor &self) -> nb::ndarray<nb::numpy>
              {
@@ -828,51 +1173,14 @@ NB_MODULE(_vulkann_backend, m)
             [](nb::object arr_obj, int device_id, const std::string &target_dtype)
             {
                 AnyCpuArray any_arr;
-                nb::object converted_any;
-                if (!nb::try_cast<AnyCpuArray>(arr_obj, any_arr, false))
+                if (nb::try_cast<AnyCpuArray>(arr_obj, any_arr, false))
                 {
-                    nb::module_ np = nb::module_::import_("numpy");
-                    converted_any = np.attr("asarray")(arr_obj);
-                    any_arr = nb::cast<AnyCpuArray>(converted_any);
+                    return native_from_cpu_ndarray(any_arr, device_id, target_dtype);
                 }
-
-                ShapeVec shape(any_arr.ndim());
-                for (size_t i = 0; i < any_arr.ndim(); ++i)
-                {
-                    shape[i] = static_cast<int64_t>(any_arr.shape(i));
-                }
-
-                ScalarType dt = ScalarType::Float32;
-                bool needs_cast = false;
-                if (target_dtype.empty())
-                {
-                    infer_scalar_type_from_dlpack(any_arr.dtype(), dt, needs_cast);
-                }
-                else
-                {
-                    dt = parse_dtype(target_dtype);
-                }
-
-                nb::object holder;
-                ContigCpuArray arr_c = ensure_contiguous_array_for_dtype(arr_obj, dt, holder);
-                if (dt == ScalarType::BFloat16)
-                {
-                    const size_t count = arr_c.size();
-                    const auto *fptr = static_cast<const float *>(arr_c.data());
-                    std::vector<uint16_t> bf_buf(count);
-                    for (size_t i = 0; i < count; ++i)
-                    {
-                        bf_buf[i] = fp32_to_bf16(fptr[i]);
-                    }
-                    nb::gil_scoped_release release;
-                    return NativeTensor::from_raw_bytes(
-                        bf_buf.data(), count * sizeof(uint16_t), shape, device_id, dt);
-                }
-
-                const void *ptr = arr_c.data();
-                const size_t bytes = arr_c.size() * element_size(dt);
-                nb::gil_scoped_release release;
-                return NativeTensor::from_raw_bytes(ptr, bytes, shape, device_id, dt);
+                nb::module_ np = nb::module_::import_("numpy");
+                nb::object arr_np = np.attr("asarray")(arr_obj);
+                return native_from_cpu_ndarray(nb::cast<AnyCpuArray>(arr_np), device_id,
+                                               target_dtype);
             },
             nb::arg("array"), nb::arg("device_id") = 0, nb::arg("dtype") = "");
 

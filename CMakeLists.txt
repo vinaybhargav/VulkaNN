@@ -227,6 +227,10 @@ set(SOURCES
 nanobind_add_module(_vulkann_backend NB_STATIC NOMINSIZE NB_SUPPRESS_WARNINGS ${SOURCES})
 target_compile_options(_vulkann_backend PRIVATE ${VULKANN_WARNING_FLAGS})
 target_link_libraries(_vulkann_backend PRIVATE ${VULKAN_LIB})
+find_package(OpenMP)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(_vulkann_backend PRIVATE OpenMP::OpenMP_CXX)
+endif()
 add_dependencies(_vulkann_backend vulkann_shaders)
 
 # ----------------------------------------------------------------------------

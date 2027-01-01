@@ -8,8 +8,7 @@ import numpy as np
 import pytest
 
 import vulkann as torch
-
-GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
+from test_settings import GPU_DEVICES, PREFERRED_VK_DEVICE as VK_DEV
 
 pytestmark = pytest.mark.skipif(not GPU_DEVICES, reason="requires a Vulkan device")
 
@@ -77,16 +76,16 @@ def test_tiny_matmul_still_matches_numpy(monkeypatch):
     """Below the autotune threshold the baseline kernel must still be correct."""
     monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
     a_np, b_np = _rand((4, 5), 3), _rand((5, 6), 4)
-    a = torch.tensor(a_np, device="vk:0")
-    b = torch.tensor(b_np, device="vk:0")
+    a = torch.tensor(a_np, device=VK_DEV)
+    b = torch.tensor(b_np, device=VK_DEV)
     np.testing.assert_allclose((a @ b).numpy(), a_np @ b_np, rtol=1e-4, atol=1e-4)
 
 
 def test_repeated_shapes_are_stable(monkeypatch):
     """The cached choice must produce identical results on every call."""
     monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
-    a = torch.tensor(_rand((512, 512), 5), device="vk:0")
-    b = torch.tensor(_rand((512, 512), 6), device="vk:0")
+    a = torch.tensor(_rand((512, 512), 5), device=VK_DEV)
+    b = torch.tensor(_rand((512, 512), 6), device=VK_DEV)
 
     reference = (a @ b).numpy()
     for _ in range(3):
@@ -97,8 +96,8 @@ def test_autograd_through_tuned_matmul(monkeypatch):
     monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
     import vulkann.nn as nn
 
-    layer = nn.Linear(256, 512).to("vk:0")
-    x = torch.tensor(_rand((128, 256), 7), device="vk:0", requires_grad=True)
+    layer = nn.Linear(256, 512).to(VK_DEV)
+    x = torch.tensor(_rand((128, 256), 7), device=VK_DEV, requires_grad=True)
     layer(x).sum().backward()
 
     assert x.grad is not None
@@ -126,8 +125,8 @@ def test_coopmat_variant_matches_reference(shape, monkeypatch):
     rows, inner, cols = shape
 
     a_np, b_np = _rand((rows, inner), 11), _rand((inner, cols), 12)
-    a = torch.tensor(a_np, device="vk:0")
-    b = torch.tensor(b_np, device="vk:0")
+    a = torch.tensor(a_np, device=VK_DEV)
+    b = torch.tensor(b_np, device=VK_DEV)
 
     atol = 5e-3 * np.sqrt(inner)
     np.testing.assert_allclose((a @ b).numpy(), a_np @ b_np, rtol=1e-2, atol=atol)
@@ -137,8 +136,8 @@ def test_coopmat_variant_matches_reference(shape, monkeypatch):
 def test_coopmat_is_not_selected_automatically(monkeypatch):
     """A variant that loses the measurement must not be picked on its own."""
     monkeypatch.delenv("VULKANN_MATMUL_KERNEL", raising=False)
-    a = torch.tensor(_rand((128, 128), 13), device="vk:0")
-    b = torch.tensor(_rand((128, 128), 14), device="vk:0")
+    a = torch.tensor(_rand((128, 128), 13), device=VK_DEV)
+    b = torch.tensor(_rand((128, 128), 14), device=VK_DEV)
     # If the coopmat kernel were auto-selected the result would carry f16 error;
     # the automatic path must stay on the fp32 SIMT kernels.
     np.testing.assert_allclose((a @ b).numpy(), a.numpy() @ b.numpy(), rtol=1e-4, atol=1e-4)

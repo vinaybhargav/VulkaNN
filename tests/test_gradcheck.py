@@ -13,7 +13,7 @@ import vulkann.nn as nn
 from vulkann.autograd import Node
 from vulkann.testing import gradcheck
 
-DEVICES = ["cpu"] + (["vk:0"] if torch.vulkan.device_count() > 0 else [])
+from test_settings import SINGLE_GPU_PARITY_DEVICES as DEVICES
 
 
 def _rand(shape, seed=0):

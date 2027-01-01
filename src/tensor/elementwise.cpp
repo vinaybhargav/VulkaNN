@@ -1,4 +1,5 @@
 #include "tensor/tensor_internal.hpp"
+#include "tensor/tensor_iterator.hpp"
 
 namespace vulkann
 {
@@ -34,21 +35,13 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
             const float *a_ptr = cpu_f32();
             const float *b_ptr = other->cpu_f32();
             float *out_ptr = out->cpu_f32();
-            for (size_t n = 0; n < out->numel; ++n)
-            {
-                out_ptr[n] = apply_binary_op(op_type, a_ptr[ia], b_ptr[ib]);
-                advance_odometer(ndim, plan.out_shape, plan.strides_a, coord, ia);
-                // Re-step ib using saved delta: use explicit step for both arrays
-                // cleanly. Undo coord update for ib helper? Advance manually instead:
-                for (int d = static_cast<int>(ndim) - 1; d >= 0; --d)
-                {
-                    size_t ud = static_cast<size_t>(d);
-                    ib += plan.strides_b[ud];
-                    if (coord[ud] != 0)
-                        break;
-                    ib -= plan.strides_b[ud] * plan.out_shape[ud];
-                }
-            }
+            dispatch_binary_f32(op_type,
+                                [&](auto fn)
+                                {
+                                    for_each_binary_f32(out_ptr, out->numel, plan.out_shape, a_ptr,
+                                                        storage_offset, plan.strides_a, b_ptr,
+                                                        other->storage_offset, plan.strides_b, fn);
+                                });
             return out;
         }
 
@@ -210,13 +203,22 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, floa
         {
             const float *a_ptr = cpu_f32();
             float *out_ptr = out->cpu_f32();
-            for (size_t i = 0; i < numel; ++i)
-            {
-                float a = reverse ? scalar_val : a_ptr[ia];
-                float b = reverse ? a_ptr[ia] : scalar_val;
-                out_ptr[i] = apply_binary_op(op_type, a, b);
-                advance_odometer(ndim, shape, strides, coord, ia);
-            }
+            const ShapeVec zero_strides(shape.size(), 0);
+            dispatch_binary_f32(
+                op_type,
+                [&](auto fn)
+                {
+                    if (reverse)
+                    {
+                        for_each_binary_f32(out_ptr, numel, shape, &scalar_val, 0, zero_strides,
+                                            a_ptr, storage_offset, strides, fn);
+                    }
+                    else
+                    {
+                        for_each_binary_f32(out_ptr, numel, shape, a_ptr, storage_offset, strides,
+                                            &scalar_val, 0, zero_strides, fn);
+                    }
+                });
         }
         else
         {
@@ -347,16 +349,11 @@ IntrusivePtr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1, fl
         auto out = make_intrusive<NativeTensor>(shape, -1, ScalarType::Float32);
         if (out->numel == 0)
             return out;
-        const size_t ndim = shape.size();
-        ShapeVec coord(ndim, 0);
-        int64_t ia = static_cast<int64_t>(storage_offset);
         const float *in_ptr = cpu_f32();
         float *out_ptr = out->cpu_f32();
-        for (size_t i = 0; i < numel; ++i)
-        {
-            out_ptr[i] = apply_unary_op(op_type, in_ptr[ia], p1, p2);
-            advance_odometer(ndim, shape, strides, coord, ia);
-        }
+        dispatch_unary_f32(
+            op_type, p1, p2, [&](auto fn)
+            { for_each_unary_f32(out_ptr, numel, shape, in_ptr, storage_offset, strides, fn); });
         return out;
     }
 

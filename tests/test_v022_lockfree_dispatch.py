@@ -24,7 +24,8 @@ GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
 
 
 def test_version_022():
-    assert torch.__version__ == "0.2.2"
+    ver_parts = tuple(int(p) for p in torch.__version__.split(".")[:3])
+    assert ver_parts >= (0, 2, 2)
 
 
 def test_optional_buffers_dummy_buffer_no_aliasing():

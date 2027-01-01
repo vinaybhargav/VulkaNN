@@ -4,10 +4,8 @@ import numpy as np
 import pytest
 
 import vulkann as torch
+from test_settings import ALL_DEVICES as DEVICES, GPU_DEVICES, PREFERRED_VK_DEVICE as VK_DEV
 from vulkann.testing import gradcheck
-
-GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
-DEVICES = ["cpu"] + GPU_DEVICES
 
 
 def _rand(shape, seed=0):
@@ -51,18 +49,18 @@ def test_reshape_matches_numpy(dev):
 @pytest.mark.skipif(not GPU_DEVICES, reason="requires a Vulkan device")
 def test_reshape_shares_storage_on_gpu():
     """reshape is a view: writing through the base must be visible in the view."""
-    x = torch.tensor(np.zeros(6, np.float32), device="vk:0")
+    x = torch.tensor(np.zeros(6, np.float32), device=VK_DEV)
     y = x.reshape(2, 3)
-    x.copy_(torch.tensor(np.full(6, 7.0, np.float32), device="vk:0"))
+    x.copy_(torch.tensor(np.full(6, 7.0, np.float32), device=VK_DEV))
     np.testing.assert_allclose(y.numpy(), np.full((2, 3), 7.0, np.float32))
 
 
 @pytest.mark.skipif(not GPU_DEVICES, reason="requires a Vulkan device")
 def test_detach_shares_storage_on_gpu():
-    x = torch.tensor(np.zeros(4, np.float32), device="vk:0", requires_grad=True)
+    x = torch.tensor(np.zeros(4, np.float32), device=VK_DEV, requires_grad=True)
     d = x.detach()
     assert d.requires_grad is False
-    x.copy_(torch.tensor(np.full(4, 3.0, np.float32), device="vk:0"))
+    x.copy_(torch.tensor(np.full(4, 3.0, np.float32), device=VK_DEV))
     np.testing.assert_allclose(d.numpy(), np.full(4, 3.0, np.float32))
 
 

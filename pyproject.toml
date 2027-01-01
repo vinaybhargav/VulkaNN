@@ -4,16 +4,14 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "vulkann"
-version = "0.2.2"
+version = "0.2.3"
 description = "Vendor-agnostic deep learning on pure Vulkan compute"
 readme = "README.md"
 authors = [{ name = "Vinay B" }]
 license = "LGPL-3.0-only"
 license-files = ["LICENSE", "LICENSE.GPLv3", "NOTICE"]
 requires-python = ">=3.10"
-dependencies = [
-    "numpy>=1.20"
-]
+dependencies = []
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",

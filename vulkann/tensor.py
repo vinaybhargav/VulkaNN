@@ -3,13 +3,15 @@ VulkaNN Tensor Implementation
 Hardware-accelerated tensor abstraction backed by Vulkan SPIR-V compute.
 """
 
-import numpy as np
-from typing import Union, Tuple, List, Optional, Any
+import math as _math
 import os
+import struct
+import sys
 import threading
+from typing import Any, Optional, Union
 
 from . import _vulkann_backend as backend
-from .autograd import is_grad_enabled, Node, backward
+from .autograd import Node, backward, is_grad_enabled
 
 _device_state = threading.local()
 _global_default_device: str = "vk"
@@ -26,7 +28,7 @@ def set_default_device(device: Union[str, "Device"]):
     _device_state.default_device = _global_default_device
 
 
-def resolve_device(device: Optional[Union[str, "Device"]] = None) -> "Device":
+def resolve_device(device: Union[str, "Device"] | None = None) -> "Device":
     if device is None:
         return get_default_device()
     return Device(device)
@@ -153,13 +155,21 @@ def _canonical_dtype_name(name: str) -> str:
 class DType:
     """Descriptor for VulkaNN tensor element data types."""
 
-    __slots__ = ("name", "itemsize", "is_floating_point", "numpy_dtype")
+    __slots__ = ("_np_name", "is_floating_point", "itemsize", "name")
 
-    def __init__(self, name: str, itemsize: int, is_floating_point: bool, numpy_dtype: Any):
+    def __init__(self, name: str, itemsize: int, is_floating_point: bool, np_name: str | None):
         self.name = name
         self.itemsize = itemsize
         self.is_floating_point = is_floating_point
-        self.numpy_dtype = numpy_dtype
+        self._np_name = np_name
+
+    @property
+    def numpy_dtype(self) -> Any:
+        if self._np_name is None:
+            return None
+        import numpy as np
+
+        return getattr(np, self._np_name)
 
     def __repr__(self) -> str:
         return f"vulkann.{self.name}"
@@ -170,7 +180,7 @@ class DType:
     def __hash__(self) -> int:
         return hash(self.name)
 
-    def __eq__(self, other: Any) -> bool:
+    def __eq__(self, other: object) -> bool:
         if isinstance(other, DType):
             return self.name == other.name
         if isinstance(other, str):
@@ -178,20 +188,20 @@ class DType:
                 return self.name == _canonical_dtype_name(other)
             except ValueError:
                 return False
-        if isinstance(other, np.dtype) or (
-            isinstance(other, type) and issubclass(other, np.generic)
-        ):
-            return self.numpy_dtype is not None and np.dtype(other) == np.dtype(self.numpy_dtype)
+        if self._np_name is not None and type(other).__module__.startswith("numpy"):
+            import numpy as np
+
+            return np.dtype(other) == np.dtype(self.numpy_dtype)
         return False
 
 
-float32 = DType("float32", 4, True, np.float32)
-float16 = DType("float16", 2, True, np.float16)
+float32 = DType("float32", 4, True, "float32")
+float16 = DType("float16", 2, True, "float16")
 bfloat16 = DType("bfloat16", 2, True, None)
-int32 = DType("int32", 4, False, np.int32)
-int64 = DType("int64", 8, False, np.int64)
-bool_dtype = DType("bool", 1, False, np.bool_)
-uint8 = DType("uint8", 1, False, np.uint8)
+int32 = DType("int32", 4, False, "int32")
+int64 = DType("int64", 8, False, "int64")
+bool_dtype = DType("bool", 1, False, "bool_")
+uint8 = DType("uint8", 1, False, "uint8")
 
 half = float16
 long = int64
@@ -208,31 +218,40 @@ _DTYPE_REGISTRY = {
 }
 
 
-def parse_dtype(dt: Union[str, DType, np.dtype, type, None]) -> DType:
+def parse_dtype(dt: Any) -> DType:
     if dt is None:
         return float32
     if isinstance(dt, DType):
         return dt
     if isinstance(dt, str):
         return _DTYPE_REGISTRY[_canonical_dtype_name(dt)]
-    if dt is float or dt is np.float32 or dt is np.float64:
+    if dt is float:
         return float32
-    if dt is int or dt is np.int64:
+    if dt is int:
         return int64
-    if dt is bool or dt is np.bool_:
+    if dt is bool:
         return bool_dtype
-    if dt is np.float16:
-        return float16
-    if dt is np.int32:
-        return int32
-    if dt is np.uint8:
-        return uint8
-    if isinstance(dt, np.dtype):
-        name = dt.name
-        if name == "float64":
+    if type(dt).__module__.startswith("numpy"):
+        import numpy as np
+
+        if dt is np.float32 or dt is np.float64:
             return float32
-        if name in _DTYPE_REGISTRY:
-            return _DTYPE_REGISTRY[name]
+        if dt is np.int64:
+            return int64
+        if dt is np.bool_:
+            return bool_dtype
+        if dt is np.float16:
+            return float16
+        if dt is np.int32:
+            return int32
+        if dt is np.uint8:
+            return uint8
+        if isinstance(dt, np.dtype):
+            name = dt.name
+            if name == "float64":
+                return float32
+            if name in _DTYPE_REGISTRY:
+                return _DTYPE_REGISTRY[name]
     raise ValueError(f"Unsupported dtype: {dt!r}")
 
 
@@ -250,18 +269,18 @@ class Tensor:
     def __init__(
         self,
         data,
-        device: Optional[Union[str, Device]] = None,
+        device: str | Device | None = None,
         requires_grad: bool = False,
-        dtype: Union[str, DType, np.dtype, type, None] = None,
+        dtype: str | DType | Any | None = None,
     ):
         dev = resolve_device(device)
         self.device = dev
         self.requires_grad = requires_grad
-        self.grad: Optional["Tensor"] = None
-        self.grad_fn: Optional[Node] = None
+        self.grad: Tensor | None = None
+        self.grad_fn: Node | None = None
         self.is_leaf = True
-        self._shape: Optional[Tuple[int, ...]] = None
-        self._strides: Optional[Tuple[int, ...]] = None
+        self._shape: tuple[int, ...] | None = None
+        self._strides: tuple[int, ...] | None = None
 
         target_dt = parse_dtype(dtype) if dtype is not None else None
 
@@ -270,45 +289,6 @@ class Tensor:
             if target_dt is not None and native.dtype != target_dt.name:
                 native = native.cast(target_dt.name)
             self._native = native
-        elif isinstance(data, np.ndarray):
-            if target_dt is not None:
-                self._native = backend.NativeTensor.from_numpy(data, dev.device_id, target_dt.name)
-            else:
-                if data.dtype == np.float64:
-                    data = data.astype(np.float32, copy=False)
-                elif data.dtype not in (
-                    np.float32,
-                    np.float16,
-                    np.int32,
-                    np.int64,
-                    np.bool_,
-                    np.uint8,
-                ):
-                    data = data.astype(np.float32, copy=False)
-                self._native = backend.NativeTensor.from_numpy(data, dev.device_id, "")
-        elif isinstance(data, (list, tuple, float, int, bool, np.number, np.generic)):
-            if target_dt is not None:
-                np_dt = target_dt.numpy_dtype if target_dt.numpy_dtype is not None else np.float32
-                np_data = np.array(data, dtype=np_dt)
-                self._native = backend.NativeTensor.from_numpy(
-                    np_data, dev.device_id, target_dt.name
-                )
-            else:
-                if isinstance(data, (bool, np.bool_)) or (
-                    isinstance(data, (list, tuple)) and _infer_list_bool(data)
-                ):
-                    np_data = np.array(data, dtype=np.bool_)
-                elif isinstance(data, np.generic) and type(data) in (
-                    np.float16,
-                    np.int32,
-                    np.int64,
-                    np.uint8,
-                    np.bool_,
-                ):
-                    np_data = np.array(data, dtype=type(data))
-                else:
-                    np_data = np.array(data, dtype=np.float32)
-                self._native = backend.NativeTensor.from_numpy(np_data, dev.device_id, "")
         elif isinstance(data, Tensor):
             native = data._native.clone()
             if data.device != dev:
@@ -317,7 +297,8 @@ class Tensor:
                 native = native.cast(target_dt.name)
             self._native = native
         else:
-            raise TypeError(f"Unsupported data type for Tensor: {type(data)}")
+            dt_name = target_dt.name if target_dt is not None else ""
+            self._native = backend.NativeTensor.from_py_data(data, dev.device_id, dt_name)
 
         if requires_grad and not self.dtype.is_floating_point:
             raise RuntimeError("Only Tensors of floating point dtype can require gradients")
@@ -336,7 +317,7 @@ class Tensor:
         return out
 
     @property
-    def shape(self) -> Tuple[int, ...]:
+    def shape(self) -> tuple[int, ...]:
         s = self._shape
         if s is None:
             s = tuple(self._native.shape)
@@ -344,7 +325,7 @@ class Tensor:
         return s
 
     @property
-    def strides(self) -> Tuple[int, ...]:
+    def strides(self) -> tuple[int, ...]:
         s = self._strides
         if s is None:
             s = tuple(self._native.strides)
@@ -386,11 +367,11 @@ class Tensor:
     def is_contiguous(self) -> bool:
         return self._native.is_contiguous()
 
-    def numpy(self) -> np.ndarray:
+    def numpy(self) -> Any:
         """Copies tensor data to host NumPy array."""
         return self._native.to_numpy()
 
-    def _cast_dtype(self, dt: Union[str, DType, np.dtype, type]) -> "Tensor":
+    def _cast_dtype(self, dt: str | DType | Any) -> "Tensor":
         target_dt = parse_dtype(dt)
         if target_dt == self.dtype:
             return self
@@ -415,8 +396,11 @@ class Tensor:
                     except ValueError:
                         pass
                 target_dev = Device(arg)
-            elif isinstance(arg, (DType, np.dtype)) or (
-                isinstance(arg, type) and issubclass(arg, np.generic)
+            elif isinstance(arg, DType):
+                target_dtype = arg
+            elif (_np := sys.modules.get("numpy")) is not None and (
+                isinstance(arg, _np.dtype)
+                or (isinstance(arg, type) and issubclass(arg, _np.generic))
             ):
                 target_dtype = parse_dtype(arg)
             else:
@@ -459,7 +443,7 @@ class Tensor:
     def byte(self) -> "Tensor":
         return self._cast_dtype(uint8)
 
-    def type(self, new_type: Optional[Union[str, DType]] = None):
+    def type(self, new_type: str | DType | None = None):
         if new_type is None:
             return str(self.dtype)
         return self._cast_dtype(new_type)
@@ -512,7 +496,7 @@ class Tensor:
             out.grad_fn = Node("CloneBackward", lambda g: g.clone(), [self])
         return out
 
-    def copy_(self, src: Union["Tensor", np.ndarray]):
+    def copy_(self, src: Union["Tensor", Any]):
         if isinstance(src, Tensor):
             if src.device == self.device and src.dtype == self.dtype:
                 # Device-to-device: no host round trip.
@@ -520,17 +504,28 @@ class Tensor:
             elif src.device == self.device:
                 self._native.copy_from_native(src._native.cast(self.dtype.name))
             else:
-                self._native.copy_from_numpy(src.numpy())
-        elif isinstance(src, np.ndarray):
-            self._native.copy_from_numpy(src)
+                self._native.copy_from_native(src.to(self.device)._native)
         else:
-            self._native.copy_from_numpy(np.asarray(src))
+            tmp = Tensor(src, device=self.device, dtype=self.dtype)
+            self._native.copy_from_native(tmp._native)
         return self
 
     def item(self):
         if self.numel != 1:
             raise ValueError("only one element tensors can be converted to Python scalars")
-        return self.numpy().item()
+        raw = self._native.raw_bytes()
+        dt = self.dtype.name
+        if dt == "bfloat16":
+            return struct.unpack("<f", b"\x00\x00" + raw[:2])[0]
+        fmt_map = {
+            "float32": "<f",
+            "float16": "<e",
+            "int32": "<i",
+            "int64": "<q",
+            "bool": "<?",
+            "uint8": "<B",
+        }
+        return struct.unpack(fmt_map[dt], raw)[0]
 
     def backward(self, gradient: Optional["Tensor"] = None):
         backward(self, gradient)
@@ -668,7 +663,7 @@ class Tensor:
         if bias is not None:
             _check_same_device(self, bias, "matmul bias")
 
-        from .amp import is_autocast_enabled, get_autocast_dtype
+        from .amp import get_autocast_dtype, is_autocast_enabled
 
         a_in = self
         b_in = other
@@ -785,7 +780,7 @@ class Tensor:
     def __matmul__(self, other) -> "Tensor":
         return self.matmul(other)
 
-    def __pow__(self, exponent: Union[int, float]) -> "Tensor":
+    def __pow__(self, exponent: int | float) -> "Tensor":
         p = float(exponent)
         native_out = self._native.binary_op_scalar(4, p, False)
         req_grad = self.requires_grad and is_grad_enabled()
@@ -965,7 +960,7 @@ class Tensor:
         )
 
     def nan_to_num(
-        self, nan: float = 0.0, posinf: Optional[float] = None, neginf: Optional[float] = None
+        self, nan: float = 0.0, posinf: float | None = None, neginf: float | None = None
     ) -> "Tensor":
         import vulkann
 
@@ -1083,9 +1078,25 @@ class Tensor:
         return (self.logical_or(other)).logical_and(self.logical_and(other).logical_not())
 
     def tolist(self):
-        return self.numpy().tolist()
+        if self.dtype == bfloat16:
+            raw = self.cpu().contiguous()._native.raw_bytes()
+            flat = [
+                struct.unpack("<f", b"\x00\x00" + raw[i * 2 : i * 2 + 2])[0]
+                for i in range(self.numel)
+            ]
+            if self.ndim == 0:
+                return flat[0]
 
-    def size(self, dim: Optional[int] = None):
+            def _nest(vals, shp):
+                if len(shp) == 1:
+                    return vals[: shp[0]]
+                step = len(vals) // shp[0]
+                return [_nest(vals[i * step : (i + 1) * step], shp[1:]) for i in range(shp[0])]
+
+            return _nest(flat, self.shape)
+        return self.cpu().contiguous().memoryview().tolist()
+
+    def size(self, dim: int | None = None):
         if dim is None:
             return self.shape
         return self.shape[dim]
@@ -1128,7 +1139,7 @@ class Tensor:
         self._native.copy_from_native(res._native)
         return self
 
-    def min(self, dim: Optional[int] = None, keepdim: bool = False):
+    def min(self, dim: int | None = None, keepdim: bool = False):
         if dim is None:
             return -Tensor(
                 (-self)._native.reduce_max(-1, False), device=self.device, requires_grad=False
@@ -1138,10 +1149,10 @@ class Tensor:
             (-self)._native.reduce_max(norm_dim, keepdim), device=self.device, requires_grad=False
         )
 
-    def amin(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def amin(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         return self.min(dim=dim, keepdim=keepdim)
 
-    def amax(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def amax(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         if dim is None:
             return Tensor(
                 self._native.reduce_max(-1, False), device=self.device, requires_grad=False
@@ -1173,8 +1184,8 @@ class Tensor:
 
     def clamp(
         self,
-        min: Optional[float] = None,
-        max: Optional[float] = None,
+        min: float | None = None,
+        max: float | None = None,
     ) -> "Tensor":
         if min is None and max is None:
             raise ValueError("clamp requires at least one of min or max to be specified")
@@ -1201,15 +1212,15 @@ class Tensor:
 
     def clip(
         self,
-        min: Optional[float] = None,
-        max: Optional[float] = None,
+        min: float | None = None,
+        max: float | None = None,
     ) -> "Tensor":
         return self.clamp(min=min, max=max)
 
     def clamp_(
         self,
-        min: Optional[float] = None,
-        max: Optional[float] = None,
+        min: float | None = None,
+        max: float | None = None,
     ) -> "Tensor":
         clamped = self.clamp(min=min, max=max)
         self._native.copy_from_native(clamped._native)
@@ -1220,7 +1231,10 @@ class Tensor:
     def _coerce_other(self, other) -> Union[float, "Tensor"]:
         if isinstance(other, bool):
             return 1.0 if other else 0.0
-        if isinstance(other, (int, float, np.number)):
+        if isinstance(other, (int, float)):
+            return float(other)
+        _np = sys.modules.get("numpy")
+        if _np is not None and isinstance(other, _np.number):
             return float(other)
         if isinstance(other, Tensor):
             return other
@@ -1261,7 +1275,13 @@ class Tensor:
     def __eq__(self, other):
         if other is None:
             return False
-        if not isinstance(other, (Tensor, int, float, bool, np.ndarray, np.number, list, tuple)):
+        _np = sys.modules.get("numpy")
+        _allowed = (
+            (Tensor, int, float, bool, list, tuple)
+            if _np is None
+            else (Tensor, int, float, bool, _np.ndarray, _np.number, list, tuple)
+        )
+        if not isinstance(other, _allowed):
             return False
         coerced = self._coerce_other(other)
         if isinstance(coerced, float):
@@ -1273,7 +1293,13 @@ class Tensor:
     def __ne__(self, other):
         if other is None:
             return True
-        if not isinstance(other, (Tensor, int, float, bool, np.ndarray, np.number, list, tuple)):
+        _np = sys.modules.get("numpy")
+        _allowed = (
+            (Tensor, int, float, bool, list, tuple)
+            if _np is None
+            else (Tensor, int, float, bool, _np.ndarray, _np.number, list, tuple)
+        )
+        if not isinstance(other, _allowed):
             return True
         coerced = self._coerce_other(other)
         if isinstance(coerced, float):
@@ -1372,9 +1398,7 @@ class Tensor:
     # Reductions
     # ------------------------------------------------------------------------
 
-    def sum(
-        self, dim: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False
-    ) -> "Tensor":
+    def sum(self, dim: int | tuple[int, ...] | None = None, keepdim: bool = False) -> "Tensor":
         if dim is None:
             native_out = self._native.reduce_sum(-999999, keepdim)
             req_grad = self.requires_grad and is_grad_enabled()
@@ -1406,9 +1430,7 @@ class Tensor:
             out.grad_fn = Node("SumDimBackward", sum_dim_backward, [self])
         return out
 
-    def mean(
-        self, dim: Optional[Union[int, Tuple[int, ...]]] = None, keepdim: bool = False
-    ) -> "Tensor":
+    def mean(self, dim: int | tuple[int, ...] | None = None, keepdim: bool = False) -> "Tensor":
         s = self.sum(dim=dim, keepdim=keepdim)
         if not s.dtype.is_floating_point:
             s = s.float()
@@ -1416,12 +1438,12 @@ class Tensor:
             self.numel
             if dim is None
             else (
-                self.shape[dim] if isinstance(dim, int) else np.prod([self.shape[d] for d in dim])
+                self.shape[dim] if isinstance(dim, int) else _math.prod(self.shape[d] for d in dim)
             )
         )
         return s * (1.0 / count)
 
-    def max(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def max(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         native_dim = -999999 if dim is None else dim
         native_out = self._native.reduce_max(native_dim, keepdim)
         req_grad = self.requires_grad and is_grad_enabled()
@@ -1433,6 +1455,8 @@ class Tensor:
             norm_dim = None if dim is None else (dim if dim >= 0 else dim + self.ndim)
 
             def max_backward(g: "Tensor"):
+                import numpy as np
+
                 # Route the gradient to the first maximal element of each group,
                 # matching torch.max(dim=...) semantics. Zeros elsewhere.
                 x = self.numpy()
@@ -1461,9 +1485,9 @@ class Tensor:
 
     def as_strided(
         self,
-        size: Union[Tuple[int, ...], List[int]],
-        stride: Union[Tuple[int, ...], List[int]],
-        storage_offset: Optional[int] = None,
+        size: tuple[int, ...] | list[int],
+        stride: tuple[int, ...] | list[int],
+        storage_offset: int | None = None,
     ) -> "Tensor":
         off = self._native.storage_offset if storage_offset is None else int(storage_offset)
         native = self._native.as_strided(size, stride, off)
@@ -1480,6 +1504,8 @@ class Tensor:
             dev = self.device
 
             def as_strided_backward(g: "Tensor"):
+                import numpy as np
+
                 base_dt = src_dtype.numpy_dtype if src_dtype.numpy_dtype is not None else np.float32
                 grad_buf = np.zeros(src_numel, dtype=base_dt)
                 grid = (
@@ -1677,7 +1703,7 @@ class Tensor:
             )
         return out
 
-    def squeeze(self, dim: Optional[int] = None) -> "Tensor":
+    def squeeze(self, dim: int | None = None) -> "Tensor":
         if dim is None:
             keep = [(s, st) for s, st in zip(self.shape, self.strides) if s != 1]
             if not keep:
@@ -1750,7 +1776,7 @@ class Tensor:
 
         # Reject advanced indexing (lists, arrays, bool masks, Tensors)
         for item in items:
-            if not (isinstance(item, (slice, int, np.integer)) or item is None or item is Ellipsis):
+            if not (isinstance(item, (slice, int)) or item is None or item is Ellipsis):
                 return None
             if isinstance(item, slice) and item.step is not None and item.step <= 0:
                 return None
@@ -1783,7 +1809,7 @@ class Tensor:
                 cur_strides.insert(axis, st)
                 cur = cur.as_strided(cur_shape, cur_strides, cur.storage_offset)
                 axis += 1
-            elif isinstance(item, (int, np.integer)):
+            elif isinstance(item, int):
                 size = cur.shape[axis]
                 k = int(item)
                 if k < 0:
@@ -1845,6 +1871,8 @@ class Tensor:
             else:
 
                 def view_getitem_backward(g: "Tensor"):
+                    import numpy as np
+
                     base_dt = (
                         src_dtype.numpy_dtype if src_dtype.numpy_dtype is not None else np.float32
                     )
@@ -1902,6 +1930,8 @@ class Tensor:
                             src_dtype = self.dtype
 
                             def strided_slice_backward(g: "Tensor"):
+                                import numpy as np
+
                                 base_dt = (
                                     src_dtype.numpy_dtype
                                     if src_dtype.numpy_dtype is not None
@@ -1929,6 +1959,8 @@ class Tensor:
             src_dtype = self.dtype
 
             def getitem_backward(g: "Tensor"):
+                import numpy as np
+
                 base_dt = src_dtype.numpy_dtype if src_dtype.numpy_dtype is not None else np.float32
                 base = np.zeros(numel, dtype=base_dt)
                 flat_map = np.arange(numel, dtype=np.int64).reshape(src_shape)
@@ -1994,9 +2026,7 @@ class Tensor:
             out.grad_fn = Node("GatherBackward", gather_backward, [self])
         return out
 
-    def scatter(
-        self, dim: int, index: "Tensor", src_or_val, reduce: Optional[str] = None
-    ) -> "Tensor":
+    def scatter(self, dim: int, index: "Tensor", src_or_val, reduce: str | None = None) -> "Tensor":
         if self.device != index.device:
             index = index.to(self.device)
         norm_dim = dim if dim >= 0 else dim + self.ndim
@@ -2013,7 +2043,7 @@ class Tensor:
         return Tensor._from_native(native_out, self.device, False)
 
     def scatter_(
-        self, dim: int, index: "Tensor", src_or_val, reduce: Optional[str] = None
+        self, dim: int, index: "Tensor", src_or_val, reduce: str | None = None
     ) -> "Tensor":
         res = self.scatter(dim, index, src_or_val, reduce=reduce)
         self._native.copy_from_native(res._native)
@@ -2078,7 +2108,7 @@ class Tensor:
             out.grad_fn = Node("TriuBackward", lambda g: g.triu(diag), [self])
         return out
 
-    def flip(self, dims: Union[int, Tuple[int, ...], List[int]]) -> "Tensor":
+    def flip(self, dims: int | tuple[int, ...] | list[int]) -> "Tensor":
         dim_list = [int(dims)] if isinstance(dims, int) else [int(d) for d in dims]
         native_out = self._native.flip(dim_list)
         req_grad = self.requires_grad and is_grad_enabled()
@@ -2090,8 +2120,8 @@ class Tensor:
 
     def roll(
         self,
-        shifts: Union[int, Tuple[int, ...], List[int]],
-        dims: Optional[Union[int, Tuple[int, ...], List[int]]] = None,
+        shifts: int | tuple[int, ...] | list[int],
+        dims: int | tuple[int, ...] | list[int] | None = None,
     ) -> "Tensor":
         if dims is None:
             flat = self.reshape(-1)
@@ -2115,8 +2145,8 @@ class Tensor:
         return out
 
     def split(
-        self, split_size_or_sections: Union[int, List[int], Tuple[int, ...]], dim: int = 0
-    ) -> Tuple["Tensor", ...]:
+        self, split_size_or_sections: int | list[int] | tuple[int, ...], dim: int = 0
+    ) -> tuple["Tensor", ...]:
         norm_dim = dim if dim >= 0 else dim + self.ndim
         dim_sz = self.shape[norm_dim]
         if isinstance(split_size_or_sections, int):
@@ -2138,7 +2168,7 @@ class Tensor:
             offset += sz
         return tuple(res)
 
-    def chunk(self, chunks: int, dim: int = 0) -> Tuple["Tensor", ...]:
+    def chunk(self, chunks: int, dim: int = 0) -> tuple["Tensor", ...]:
         if chunks <= 0:
             raise ValueError("chunks must be > 0")
         norm_dim = dim if dim >= 0 else dim + self.ndim
@@ -2170,7 +2200,7 @@ class Tensor:
             final_shape.append(int(rep) * cur_shape[d])
         return x.reshape(*inter_shape).expand(*exp_shape).contiguous().reshape(*final_shape)
 
-    def repeat_interleave(self, repeats: int, dim: Optional[int] = None) -> "Tensor":
+    def repeat_interleave(self, repeats: int, dim: int | None = None) -> "Tensor":
         if dim is None:
             return self.reshape(-1).repeat_interleave(repeats, dim=0)
         norm_dim = dim if dim >= 0 else dim + self.ndim
@@ -2185,30 +2215,30 @@ class Tensor:
     # Extended Reductions, Prefix Scans, Sort / Top-K
     # ------------------------------------------------------------------------
 
-    def argmax(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def argmax(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         native_dim = -999999 if dim is None else int(dim)
         return Tensor._from_native(
             self._native.argmax_argmin(native_dim, keepdim, False), self.device, False
         )
 
-    def argmin(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def argmin(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         native_dim = -999999 if dim is None else int(dim)
         return Tensor._from_native(
             self._native.argmax_argmin(native_dim, keepdim, True), self.device, False
         )
 
-    def prod(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def prod(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         native_dim = -999999 if dim is None else int(dim)
         native_out = self._native.reduce_prod_all_any(native_dim, keepdim, 0)
         return Tensor._from_native(native_out, self.device, False)
 
-    def all(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def all(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         native_dim = -999999 if dim is None else int(dim)
         return Tensor._from_native(
             self._native.reduce_prod_all_any(native_dim, keepdim, 1), self.device, False
         )
 
-    def any(self, dim: Optional[int] = None, keepdim: bool = False) -> "Tensor":
+    def any(self, dim: int | None = None, keepdim: bool = False) -> "Tensor":
         native_dim = -999999 if dim is None else int(dim)
         return Tensor._from_native(
             self._native.reduce_prod_all_any(native_dim, keepdim, 2), self.device, False
@@ -2216,7 +2246,7 @@ class Tensor:
 
     def var(
         self,
-        dim: Optional[Union[int, Tuple[int, ...]]] = None,
+        dim: int | tuple[int, ...] | None = None,
         unbiased: bool = True,
         keepdim: bool = False,
     ) -> "Tensor":
@@ -2228,13 +2258,13 @@ class Tensor:
         elif isinstance(dim, int):
             n = int(self.shape[dim])
         else:
-            n = int(np.prod([self.shape[d] for d in dim]))
+            n = _math.prod(self.shape[d] for d in dim)
         denom = max(n - 1, 1) if unbiased else max(n, 1)
         return sq_sum * (1.0 / denom)
 
     def std(
         self,
-        dim: Optional[Union[int, Tuple[int, ...]]] = None,
+        dim: int | tuple[int, ...] | None = None,
         unbiased: bool = True,
         keepdim: bool = False,
     ) -> "Tensor":
@@ -2243,7 +2273,7 @@ class Tensor:
     def norm(
         self,
         p: float = 2.0,
-        dim: Optional[Union[int, Tuple[int, ...]]] = None,
+        dim: int | tuple[int, ...] | None = None,
         keepdim: bool = False,
     ) -> "Tensor":
         return (self.abs() ** p).sum(dim=dim, keepdim=keepdim) ** (1.0 / p)
@@ -2380,13 +2410,34 @@ class Tensor:
     def snake_sinc(self, a: float = 1.0, eps: float = 1e-9) -> "Tensor":
         return self._snake_mode(4, a=a, eps=eps)
 
+    def memoryview(self) -> memoryview:
+        """Zero-copy PEP 3118 memoryview for CPU tensors."""
+        return memoryview(self._native.to_memview())
+
+    def __buffer__(self, flags: int) -> memoryview:
+        return self.memoryview()
+
+    def __dlpack__(self, stream=None):
+        return self._native.to_memview().__dlpack__(stream=stream)
+
+    def __dlpack_device__(self) -> tuple[int, int]:
+        return (1, 0) if self.device.type == "cpu" else (7, self.device.index)
+
     def __setitem__(self, idx, val):
+
         arr = self.numpy()
         arr[idx] = val.numpy() if isinstance(val, Tensor) else val
         self._native.copy_from_numpy(arr)
 
     def __repr__(self):
-        arr_str = np.array2string(self.numpy(), separator=", ", precision=4, suppress_small=True)
+        try:
+            import numpy as np
+
+            arr_str = np.array2string(
+                self.numpy(), separator=", ", precision=4, suppress_small=True
+            )
+        except ImportError:
+            arr_str = repr(self.tolist())
         req = ", requires_grad=True" if self.requires_grad else ""
         dt = f", dtype={self.dtype.name}" if self.dtype != float32 else ""
         dev = f", device='{self.device}'"

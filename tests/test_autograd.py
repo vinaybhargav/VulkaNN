@@ -1,10 +1,11 @@
 import pytest
 import numpy as np
 import vulkann as torch
+from test_settings import PREFERRED_VK_DEVICE as VK_DEV
 
 
 def test_autograd_basic():
-    x = torch.tensor([2.0, 3.0], device="vk:0", requires_grad=True)
+    x = torch.tensor([2.0, 3.0], device=VK_DEV, requires_grad=True)
     y = x * 3.0
     z = y.sum()
     z.backward()
@@ -19,8 +20,8 @@ def test_autograd_chain_rule():
     x_val = np.array([3.0, 4.0], dtype=np.float32)
     y_val = np.array([1.0, 2.0], dtype=np.float32)
 
-    x = torch.tensor(x_val, device="vk:0", requires_grad=True)
-    y = torch.tensor(y_val, device="vk:0", requires_grad=True)
+    x = torch.tensor(x_val, device=VK_DEV, requires_grad=True)
+    y = torch.tensor(y_val, device=VK_DEV, requires_grad=True)
 
     z = ((x + y) * (x - y)).sum()
     z.backward()
@@ -30,8 +31,8 @@ def test_autograd_chain_rule():
 
 
 def test_autograd_matmul():
-    a = torch.randn(4, 5, device="vk:0", requires_grad=True)
-    b = torch.randn(5, 6, device="vk:0", requires_grad=True)
+    a = torch.randn(4, 5, device=VK_DEV, requires_grad=True)
+    b = torch.randn(5, 6, device=VK_DEV, requires_grad=True)
     c = a @ b
     loss = c.sum()
     loss.backward()
@@ -45,7 +46,7 @@ def test_autograd_matmul():
 
 
 def test_no_grad_context():
-    x = torch.randn(5, device="vk:0", requires_grad=True)
+    x = torch.randn(5, device=VK_DEV, requires_grad=True)
     with torch.no_grad():
         y = x * 2.0
     assert y.requires_grad is False

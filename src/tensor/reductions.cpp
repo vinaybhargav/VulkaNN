@@ -1,4 +1,5 @@
 #include "tensor/tensor_internal.hpp"
+#include "tensor/tensor_iterator.hpp"
 
 namespace vulkann
 {
@@ -31,10 +32,15 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
         else
         {
             const float *in_ptr = cpu_f32();
-            float sum = 0.0f;
+            double sum = 0.0;
+#ifdef _OPENMP
+#pragma omp parallel for reduction(+ : sum) if (numel >= kOmpThreshold) schedule(static)
+#endif
             for (size_t i = 0; i < numel; ++i)
-                sum += in_ptr[i];
-            out->cpu_f32()[0] = sum;
+            {
+                sum += static_cast<double>(in_ptr[i]);
+            }
+            out->cpu_f32()[0] = static_cast<float>(sum);
         }
         return out;
     }
@@ -102,27 +108,48 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
         return out;
     }
 
-    // CPU fallback.
+    // CPU SIMD/OpenMP reduction
     auto cpu_out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Float32);
-    cpu_out->zero_();
     const float *in_ptr = cpu_f32();
     float *out_ptr = cpu_out->cpu_f32();
+    size_t outer = 1;
+    size_t inner = 1;
+    for (int64_t i = 0; i < dim; ++i)
+        outer *= static_cast<size_t>(shape[static_cast<size_t>(i)]);
+    const size_t dim_sz = static_cast<size_t>(shape[static_cast<size_t>(dim)]);
+    for (size_t i = static_cast<size_t>(dim) + 1; i < shape.size(); ++i)
+        inner *= static_cast<size_t>(shape[i]);
 
-    for (size_t i = 0; i < numel; ++i)
+    if (inner == 1)
     {
-        size_t rem_idx = i;
-        size_t target_idx = 0;
-        for (int d = static_cast<int>(shape.size()) - 1; d >= 0; --d)
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
         {
-            size_t c = rem_idx % static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            rem_idx /= static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            if (d != dim)
+            const float *row = in_ptr + o * dim_sz;
+            double acc = 0.0;
+            for (size_t k = 0; k < dim_sz; ++k)
+                acc += static_cast<double>(row[k]);
+            out_ptr[o] = static_cast<float>(acc);
+        }
+    }
+    else
+    {
+        cpu_out->zero_();
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
+        {
+            float *dst = out_ptr + o * inner;
+            for (size_t k = 0; k < dim_sz; ++k)
             {
-                int out_d = (d < dim) ? d : (keepdim ? d : d - 1);
-                target_idx += c * static_cast<size_t>(cpu_out->strides[static_cast<size_t>(out_d)]);
+                const float *src = in_ptr + (o * dim_sz + k) * inner;
+                for (size_t j = 0; j < inner; ++j)
+                    dst[j] += src[j];
             }
         }
-        out_ptr[target_idx] += in_ptr[i];
     }
 
     return cpu_out;
@@ -171,9 +198,14 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
         else
         {
             const float *in_ptr = cpu_f32();
-            float max_v = -1e30f;
+            float max_v = -std::numeric_limits<float>::infinity();
+#ifdef _OPENMP
+#pragma omp parallel for reduction(max : max_v) if (numel >= kOmpThreshold) schedule(static)
+#endif
             for (size_t i = 0; i < numel; ++i)
+            {
                 max_v = std::max(max_v, in_ptr[i]);
+            }
             out->cpu_f32()[0] = max_v;
         }
         return out;
@@ -230,25 +262,46 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
     }
 
     auto cpu_out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Float32);
-    cpu_out->fill_(-1e30f);
     const float *in_ptr = cpu_f32();
     float *out_ptr = cpu_out->cpu_f32();
+    size_t outer = 1;
+    size_t inner = 1;
+    for (int64_t i = 0; i < dim; ++i)
+        outer *= static_cast<size_t>(shape[static_cast<size_t>(i)]);
+    const size_t dim_sz = static_cast<size_t>(shape[static_cast<size_t>(dim)]);
+    for (size_t i = static_cast<size_t>(dim) + 1; i < shape.size(); ++i)
+        inner *= static_cast<size_t>(shape[i]);
 
-    for (size_t i = 0; i < numel; ++i)
+    if (inner == 1)
     {
-        size_t rem_idx = i;
-        size_t target_idx = 0;
-        for (int d = static_cast<int>(shape.size()) - 1; d >= 0; --d)
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
         {
-            size_t c = rem_idx % static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            rem_idx /= static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            if (d != dim)
+            const float *row = in_ptr + o * dim_sz;
+            float mv = -std::numeric_limits<float>::infinity();
+            for (size_t k = 0; k < dim_sz; ++k)
+                mv = std::max(mv, row[k]);
+            out_ptr[o] = mv;
+        }
+    }
+    else
+    {
+        std::fill_n(out_ptr, cpu_out->numel, -std::numeric_limits<float>::infinity());
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
+        {
+            float *dst = out_ptr + o * inner;
+            for (size_t k = 0; k < dim_sz; ++k)
             {
-                int out_d = (d < dim) ? d : (keepdim ? d : d - 1);
-                target_idx += c * static_cast<size_t>(cpu_out->strides[static_cast<size_t>(out_d)]);
+                const float *src = in_ptr + (o * dim_sz + k) * inner;
+                for (size_t j = 0; j < inner; ++j)
+                    dst[j] = std::max(dst[j], src[j]);
             }
         }
-        out_ptr[target_idx] = std::max(out_ptr[target_idx], in_ptr[i]);
     }
 
     return cpu_out;

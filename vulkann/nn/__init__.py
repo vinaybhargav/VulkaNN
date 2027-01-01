@@ -3,20 +3,21 @@ VulkaNN Neural Network Library (vulkann.nn)
 """
 
 import math
-import numpy as np
-from typing import List, Tuple, Dict, Optional, Union, Iterator
 from collections import OrderedDict
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import vulkann
-from ..tensor import Tensor, Device, resolve_device, _check_same_device
-from ..autograd import is_grad_enabled, no_grad, Node
+
+from ..autograd import Node, is_grad_enabled, no_grad
+from ..tensor import Device, Tensor, _check_same_device, resolve_device
 
 
 class Parameter(Tensor):
     """A kind of Tensor that is to be considered a module parameter."""
 
-    def __init__(self, data: Union[Tensor, np.ndarray], requires_grad: bool = True):
+    def __init__(self, data: Any, requires_grad: bool = True):
         if isinstance(data, Tensor):
             super().__init__(data._native, device=data.device, requires_grad=requires_grad)
         else:
@@ -25,9 +26,9 @@ class Parameter(Tensor):
 
 class Module:
     def __init__(self):
-        self._parameters: Dict[str, Optional[Parameter]] = OrderedDict()
-        self._buffers: Dict[str, Optional[Tensor]] = OrderedDict()
-        self._modules: Dict[str, Optional["Module"]] = OrderedDict()
+        self._parameters: dict[str, Parameter | None] = OrderedDict()
+        self._buffers: dict[str, Tensor | None] = OrderedDict()
+        self._modules: dict[str, Module | None] = OrderedDict()
         self.training = True
 
     def forward(self, *inputs, **kwargs):
@@ -36,10 +37,10 @@ class Module:
     def __call__(self, *inputs, **kwargs):
         return self.forward(*inputs, **kwargs)
 
-    def register_parameter(self, name: str, param: Optional[Parameter]):
+    def register_parameter(self, name: str, param: Parameter | None):
         self._parameters[name] = param
 
-    def register_buffer(self, name: str, tensor: Optional[Tensor]):
+    def register_buffer(self, name: str, tensor: Tensor | None):
         self._buffers[name] = tensor
         super().__setattr__(name, tensor)
 
@@ -64,7 +65,7 @@ class Module:
 
     def named_parameters(
         self, prefix: str = "", recurse: bool = True
-    ) -> Iterator[Tuple[str, Parameter]]:
+    ) -> Iterator[tuple[str, Parameter]]:
         for name, param in self._parameters.items():
             if param is not None:
                 yield f"{prefix}.{name}" if prefix else name, param
@@ -78,7 +79,7 @@ class Module:
         for _, buf in self.named_buffers(recurse=recurse):
             yield buf
 
-    def named_buffers(self, prefix: str = "", recurse: bool = True) -> Iterator[Tuple[str, Tensor]]:
+    def named_buffers(self, prefix: str = "", recurse: bool = True) -> Iterator[tuple[str, Tensor]]:
         for name, buf in getattr(self, "_buffers", {}).items():
             if buf is not None:
                 yield f"{prefix}.{name}" if prefix else name, buf
@@ -94,7 +95,7 @@ class Module:
 
     def named_modules(
         self, memo=None, prefix: str = "", remove_duplicate: bool = True
-    ) -> Iterator[Tuple[str, "Module"]]:
+    ) -> Iterator[tuple[str, "Module"]]:
         if memo is None:
             memo = set()
         if self not in memo:
@@ -106,7 +107,7 @@ class Module:
                     sub_prefix = f"{prefix}.{name}" if prefix else name
                     yield from module.named_modules(memo, sub_prefix, remove_duplicate)
 
-    def to(self, device: Union[str, Device]) -> "Module":
+    def to(self, device: str | Device) -> "Module":
         for name, param in self._parameters.items():
             if param is not None:
                 self._parameters[name] = Parameter(
@@ -150,9 +151,9 @@ class Module:
 
     def multi_gpu(
         self,
-        device_ids: Optional[Union[str, List[str]]] = None,
-        balance: Union[bool, str] = "tflops",
-        device_weights: Optional[List[float]] = None,
+        device_ids: str | list[str] | None = None,
+        balance: bool | str = "tflops",
+        device_weights: list[float] | None = None,
     ) -> "MultiGPU":
         """Wraps this module in `nn.MultiGPU` across `device_ids` (defaulting to `['all']`)."""
         return MultiGPU(self, device_ids=device_ids, balance=balance, device_weights=device_weights)
@@ -182,7 +183,7 @@ class Sequential(Module):
 
 
 class ModuleList(Module):
-    def __init__(self, modules: Optional[List[Module]] = None):
+    def __init__(self, modules: list[Module] | None = None):
         super().__init__()
         if modules is not None:
             for idx, m in enumerate(modules):
@@ -205,7 +206,7 @@ class Linear(Module):
         out_features: int,
         bias: bool = True,
         device=None,
-        epilogue: Optional[str] = None,
+        epilogue: str | None = None,
     ):
         super().__init__()
         self.in_features = in_features
@@ -229,7 +230,7 @@ class Linear(Module):
         if self.epilogue is not None:
             return functional.linear(x, self.weight, self.bias, epilogue=self.epilogue)
 
-        from ..amp import is_autocast_enabled, get_autocast_dtype
+        from ..amp import get_autocast_dtype, is_autocast_enabled
 
         x_in = x
         w_in = self.weight
@@ -318,9 +319,9 @@ class Conv2d(Module):
         self,
         in_channels: int,
         out_channels: int,
-        kernel_size: Union[int, Tuple[int, int]],
-        stride: Union[int, Tuple[int, int]] = 1,
-        padding: Union[int, Tuple[int, int]] = 0,
+        kernel_size: int | tuple[int, int],
+        stride: int | tuple[int, int] = 1,
+        padding: int | tuple[int, int] = 0,
         groups: int = 1,
         bias: bool = True,
         device=None,
@@ -352,7 +353,7 @@ class Conv2d(Module):
 
     def forward(self, x: Tensor) -> Tensor:
         _check_same_device(x, self.weight, "Conv2d")
-        from ..amp import is_autocast_enabled, get_autocast_dtype
+        from ..amp import get_autocast_dtype, is_autocast_enabled
 
         x_in = x
         w_in = self.weight
@@ -451,9 +452,9 @@ class ConvTranspose2d(Module):
         self,
         in_channels: int,
         out_channels: int,
-        kernel_size: Union[int, Tuple[int, int]],
-        stride: Union[int, Tuple[int, int]] = 1,
-        padding: Union[int, Tuple[int, int]] = 0,
+        kernel_size: int | tuple[int, int],
+        stride: int | tuple[int, int] = 1,
+        padding: int | tuple[int, int] = 0,
         bias: bool = True,
         device=None,
     ):
@@ -468,9 +469,7 @@ class ConvTranspose2d(Module):
         dev = resolve_device(device)
 
         k = 1.0 / math.sqrt(out_channels * self.kH * self.kW)
-        w = vulkann.empty((in_channels, out_channels, self.kH, self.kW), device=dev).uniform_(
-            -k, k
-        )
+        w = vulkann.empty((in_channels, out_channels, self.kH, self.kW), device=dev).uniform_(-k, k)
         self.weight = Parameter(w, requires_grad=True)
 
         if bias:
@@ -546,9 +545,9 @@ class ConvTranspose2d(Module):
 class MaxPool2d(Module):
     def __init__(
         self,
-        kernel_size: Union[int, Tuple[int, int]],
-        stride: Optional[Union[int, Tuple[int, int]]] = None,
-        padding: Union[int, Tuple[int, int]] = 0,
+        kernel_size: int | tuple[int, int],
+        stride: int | tuple[int, int] | None = None,
+        padding: int | tuple[int, int] = 0,
     ):
         super().__init__()
         self.kH, self.kW = (
@@ -585,9 +584,9 @@ class MaxPool2d(Module):
 class AvgPool2d(Module):
     def __init__(
         self,
-        kernel_size: Union[int, Tuple[int, int]],
-        stride: Optional[Union[int, Tuple[int, int]]] = None,
-        padding: Union[int, Tuple[int, int]] = 0,
+        kernel_size: int | tuple[int, int],
+        stride: int | tuple[int, int] | None = None,
+        padding: int | tuple[int, int] = 0,
         count_include_pad: bool = True,
     ):
         super().__init__()
@@ -634,7 +633,7 @@ class AvgPool2d(Module):
 
 
 class AdaptiveAvgPool2d(Module):
-    def __init__(self, output_size: Union[int, Tuple[int, int]]):
+    def __init__(self, output_size: int | tuple[int, int]):
         super().__init__()
         self.out_h, self.out_w = (
             (output_size, output_size) if isinstance(output_size, int) else output_size
@@ -672,7 +671,7 @@ class Flatten(Module):
 class LayerNorm(Module):
     def __init__(
         self,
-        normalized_shape: Union[int, List[int]],
+        normalized_shape: int | list[int],
         eps: float = 1e-5,
         elementwise_affine: bool = True,
         device=None,
@@ -746,7 +745,7 @@ class LayerNorm(Module):
 class RMSNorm(Module):
     def __init__(
         self,
-        normalized_shape: Union[int, List[int]],
+        normalized_shape: int | list[int],
         eps: float = 1e-6,
         elementwise_affine: bool = True,
         device=None,
@@ -1003,7 +1002,7 @@ class Embedding(Module):
         self,
         num_embeddings: int,
         embedding_dim: int,
-        padding_idx: Optional[int] = None,
+        padding_idx: int | None = None,
         device=None,
     ):
         super().__init__()
@@ -1423,7 +1422,7 @@ class Mamba(Module):
         d_state: int = 16,
         d_conv: int = 4,
         expand: int = 2,
-        dt_rank: Optional[int] = None,
+        dt_rank: int | None = None,
         bias: bool = False,
         conv_bias: bool = True,
         use_snake: bool = False,
@@ -1455,8 +1454,9 @@ class Mamba(Module):
         self.dt_proj = Linear(self.dt_rank, self.d_inner, bias=True, device=dev)
 
         # Initialize A_log = log(1..d_state) repeated across d_inner
-        a_init = np.tile(np.arange(1, d_state + 1, dtype=np.float32), (self.d_inner, 1))
-        self.A_log = Parameter(vulkann.tensor(np.log(a_init), device=dev), requires_grad=True)
+        row = vulkann.arange(1, d_state + 1, device=dev, dtype=vulkann.float32).log()
+        a_log_t = row.reshape(1, d_state).expand(self.d_inner, d_state).clone()
+        self.A_log = Parameter(a_log_t, requires_grad=True)
         self.D = Parameter(vulkann.ones((self.d_inner,), device=dev), requires_grad=True)
         self.out_proj = Linear(self.d_inner, d_model, bias=bias, device=dev)
 
@@ -1519,13 +1519,14 @@ class RotaryEmbedding(Module):
         self.seq_dim = int(seq_dim)
         dev = resolve_device(device)
 
-        inv_freq = 1.0 / (self.base ** (np.arange(0, dim, 2, dtype=np.float32) / float(dim)))
-        t = np.arange(max_position_embeddings, dtype=np.float32)
-        freqs = np.outer(t, inv_freq).astype(np.float32)  # [max_pos, dim // 2]
-        self.register_buffer("cos_cached", vulkann.tensor(np.cos(freqs), device=dev))
-        self.register_buffer("sin_cached", vulkann.tensor(np.sin(freqs), device=dev))
+        idx = vulkann.arange(0, dim, 2, device=dev, dtype=vulkann.float32) / float(dim)
+        inv_freq = (-idx * math.log(self.base)).exp()
+        t = vulkann.arange(max_position_embeddings, device=dev, dtype=vulkann.float32)
+        freqs = t.reshape(max_position_embeddings, 1) @ inv_freq.reshape(1, dim // 2)
+        self.register_buffer("cos_cached", freqs.cos())
+        self.register_buffer("sin_cached", freqs.sin())
 
-    def get_cos_sin(self, seq_len: int, device=None) -> Tuple[Tensor, Tensor]:
+    def get_cos_sin(self, seq_len: int, device=None) -> tuple[Tensor, Tensor]:
         cos = self.cos_cached[:seq_len]
         sin = self.sin_cached[:seq_len]
         if device is not None and cos.device != Device(device):
@@ -1533,7 +1534,7 @@ class RotaryEmbedding(Module):
             sin = sin.to(device)
         return cos, sin
 
-    def forward(self, x: Tensor, seq_dim: Optional[int] = None) -> Tensor:
+    def forward(self, x: Tensor, seq_dim: int | None = None) -> Tensor:
         sd = self.seq_dim if seq_dim is None else int(seq_dim)
         norm_sd = sd if sd >= 0 else sd + x.ndim
         seq_len = x.shape[norm_sd]
@@ -1544,14 +1545,14 @@ class RotaryEmbedding(Module):
 class SwiGLU(Module):
     """Fused SwiGLU activation (`SiLU(a) * b`). Splits input along last dim when a single tensor is given."""
 
-    def forward(self, a: Tensor, b: Optional[Tensor] = None) -> Tensor:
+    def forward(self, a: Tensor, b: Tensor | None = None) -> Tensor:
         return functional.swiglu(a, b)
 
 
 class GeGLU(Module):
     """Fused GeGLU activation (`GELU(a) * b`). Splits input along last dim when a single tensor is given."""
 
-    def forward(self, a: Tensor, b: Optional[Tensor] = None) -> Tensor:
+    def forward(self, a: Tensor, b: Tensor | None = None) -> Tensor:
         return functional.geglu(a, b)
 
 
@@ -1565,7 +1566,7 @@ class MultiheadAttention(Module):
         self,
         embed_dim: int,
         num_heads: int,
-        num_kv_heads: Optional[int] = None,
+        num_kv_heads: int | None = None,
         dropout: float = 0.0,
         bias: bool = True,
         batch_first: bool = True,
@@ -1604,9 +1605,9 @@ class MultiheadAttention(Module):
     def forward(
         self,
         query: Tensor,
-        key: Optional[Tensor] = None,
-        value: Optional[Tensor] = None,
-        attn_mask: Optional[Tensor] = None,
+        key: Tensor | None = None,
+        value: Tensor | None = None,
+        attn_mask: Tensor | None = None,
         is_causal: bool = False,
         need_weights: bool = False,
     ):
@@ -1824,7 +1825,7 @@ class Upsample(Module):
         size=None,
         scale_factor=None,
         mode: str = "nearest",
-        align_corners: Optional[bool] = None,
+        align_corners: bool | None = None,
     ):
         super().__init__()
         self.size = size
@@ -1961,10 +1962,8 @@ class CrossEntropyLoss(Module):
         return out
 
 
-from . import functional
+from . import functional, init, utils
 from . import functional as F
-from . import utils
-from . import init
 
 
 # ----------------------------------------------------------------------------
@@ -1993,7 +1992,7 @@ class RNNCell(Module):
         init.uniform_(self.weight_ih, -std, std)
         init.uniform_(self.weight_hh, -std, std)
 
-    def forward(self, input: Tensor, hx: Optional[Tensor] = None) -> Tensor:
+    def forward(self, input: Tensor, hx: Tensor | None = None) -> Tensor:
         if hx is None:
             hx = vulkann.zeros(
                 input.shape[0], self.hidden_size, device=input.device, dtype=input.dtype
@@ -2025,8 +2024,8 @@ class LSTMCell(Module):
         init.uniform_(self.weight_hh, -std, std)
 
     def forward(
-        self, input: Tensor, hx: Optional[Tuple[Tensor, Tensor]] = None
-    ) -> Tuple[Tensor, Tensor]:
+        self, input: Tensor, hx: tuple[Tensor, Tensor] | None = None
+    ) -> tuple[Tensor, Tensor]:
         if hx is None:
             h = vulkann.zeros(
                 input.shape[0], self.hidden_size, device=input.device, dtype=input.dtype
@@ -2069,7 +2068,7 @@ class GRUCell(Module):
         init.uniform_(self.weight_ih, -std, std)
         init.uniform_(self.weight_hh, -std, std)
 
-    def forward(self, input: Tensor, hx: Optional[Tensor] = None) -> Tensor:
+    def forward(self, input: Tensor, hx: Tensor | None = None) -> Tensor:
         if hx is None:
             hx = vulkann.zeros(
                 input.shape[0], self.hidden_size, device=input.device, dtype=input.dtype
@@ -2109,8 +2108,8 @@ class LSTM(Module):
         )
 
     def forward(
-        self, input: Tensor, hx: Optional[Tuple[Tensor, Tensor]] = None
-    ) -> Tuple[Tensor, Tuple[Tensor, Tensor]]:
+        self, input: Tensor, hx: tuple[Tensor, Tensor] | None = None
+    ) -> tuple[Tensor, tuple[Tensor, Tensor]]:
         if self.batch_first:
             # (B, T, D) -> (T, B, D)
             input = input.transpose(0, 1)
@@ -2177,7 +2176,7 @@ class GRU(Module):
             ]
         )
 
-    def forward(self, input: Tensor, hx: Optional[Tensor] = None) -> Tuple[Tensor, Tensor]:
+    def forward(self, input: Tensor, hx: Tensor | None = None) -> tuple[Tensor, Tensor]:
         if self.batch_first:
             input = input.transpose(0, 1)
         seq_len, batch_size, _ = input.shape
@@ -2231,7 +2230,7 @@ class TransformerEncoderLayer(Module):
         self.dropout = Dropout(dropout)
         self.activation = ReLU() if activation == "relu" else GELU()
 
-    def forward(self, src: Tensor, mask: Optional[Tensor] = None) -> Tensor:
+    def forward(self, src: Tensor, mask: Tensor | None = None) -> Tensor:
         # Pre-LN or Post-LN standard transformer layer
         attn_out, _ = self.self_attn(src, src, src, attn_mask=mask)
         x = self.norm1(src + self.dropout(attn_out))
@@ -2247,7 +2246,7 @@ class TransformerEncoder(Module):
 
         self.layers = ModuleList([copy.deepcopy(encoder_layer) for _ in range(num_layers)])
 
-    def forward(self, src: Tensor, mask: Optional[Tensor] = None) -> Tensor:
+    def forward(self, src: Tensor, mask: Tensor | None = None) -> Tensor:
         out = src
         for layer in self.layers:
             out = layer(out, mask=mask)
@@ -2270,9 +2269,9 @@ class MultiGPU(Module):
     def __init__(
         self,
         module: Module,
-        device_ids: Optional[Union[str, List[str]]] = None,
-        balance: Union[bool, str] = "tflops",
-        device_weights: Optional[List[float]] = None,
+        device_ids: str | list[str] | None = None,
+        balance: bool | str = "tflops",
+        device_weights: list[float] | None = None,
     ):
         super().__init__()
         if (
@@ -2294,14 +2293,14 @@ class MultiGPU(Module):
         self.device_ids = [str(Device(d)) for d in resolved_ids]
         self.balance = balance
         self.device_weights = list(device_weights) if device_weights is not None else None
-        self.pool: Optional[ThreadPoolExecutor] = None
-        self.replicas: Dict[str, Module] = {}
-        self.last_split_sizes: List[int] = []
+        self.pool: ThreadPoolExecutor | None = None
+        self.replicas: dict[str, Module] = {}
+        self.last_split_sizes: list[int] = []
         self._replicas_synced: bool = False
         self.sync_every_forward: bool = True
         self._grad_reduced_this_step: bool = False
         # Closed-loop dynamic load balancer state
-        self._measured_throughputs: Dict[str, float] = {}
+        self._measured_throughputs: dict[str, float] = {}
         self._step_count: int = 0
 
     def _get_pool(self) -> ThreadPoolExecutor:
@@ -2316,7 +2315,7 @@ class MultiGPU(Module):
             except Exception:
                 pass
 
-    def get_split_sizes(self, batch_size: int) -> List[int]:
+    def get_split_sizes(self, batch_size: int) -> list[int]:
         n_devs = len(self.device_ids)
         if n_devs <= 1:
             return [batch_size]
@@ -2424,7 +2423,7 @@ class MultiGPU(Module):
         return obj
 
     @staticmethod
-    def _gather_outputs(outputs: List, target_device):
+    def _gather_outputs(outputs: list, target_device):
         first = outputs[0]
         if isinstance(first, Tensor):
             return vulkann.cat(outputs, dim=0, device=target_device)
@@ -2449,7 +2448,7 @@ class MultiGPU(Module):
         return first
 
     @staticmethod
-    def _find_first_tensor(obj) -> Optional[Tensor]:
+    def _find_first_tensor(obj) -> Tensor | None:
         if isinstance(obj, Tensor):
             return obj
         if isinstance(obj, (tuple, list)):
