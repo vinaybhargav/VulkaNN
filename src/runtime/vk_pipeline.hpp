@@ -107,7 +107,8 @@ class VulkanDeviceContext;
     X(autodiff_unary_fwd)                                                                          \
     X(autodiff_unary_bwd)                                                                          \
     X(autodiff_binary_fwd)                                                                         \
-    X(autodiff_binary_bwd)
+    X(autodiff_binary_bwd)                                                                         \
+    X(check_numerics)
 
 enum class KernelId : uint16_t
 {
@@ -177,6 +178,10 @@ class VulkanPipelineManager
     void dispatch(uint32_t device_id, KernelId kid, std::span<VulkanBuffer *const> buffers,
                   const void *push_constants, size_t push_constants_size, uint32_t group_count_x,
                   uint32_t group_count_y = 1, uint32_t group_count_z = 1);
+
+    void dispatch_check_numerics(uint32_t device_id, VulkanBuffer *data_buf, VkBuffer anomaly_buf,
+                                 const void *push_constants, size_t push_constants_size,
+                                 uint32_t group_count_x);
 
     void dispatch(uint32_t device_id, KernelId kid, std::initializer_list<VulkanBuffer *> buffers,
                   const void *push_constants, size_t push_constants_size, uint32_t group_count_x,

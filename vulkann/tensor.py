@@ -11,7 +11,7 @@ import threading
 from typing import Any, Optional, Union
 
 from . import _vulkann_backend as backend
-from .autograd import Node, backward, is_grad_enabled
+from .autograd import Node, backward, is_grad_enabled, make_inputs_meta
 
 _device_state = threading.local()
 _global_default_device: str = "vk"
@@ -557,6 +557,13 @@ class Tensor:
         if req_grad:
             out.is_leaf = False
             out.grad_fn = Node("AddBackward", lambda g: (g, g), [self, other])
+            out.grad_fn._cpp_node = backend.make_cpp_binary_node(
+                "AddBackward",
+                self._native,
+                other._native,
+                self._native.device_id,
+                make_inputs_meta([self, other]),
+            )
         return out
 
     def __radd__(self, other):
@@ -581,6 +588,13 @@ class Tensor:
         if req_grad:
             out.is_leaf = False
             out.grad_fn = Node("SubBackward", lambda g: (g, -g), [self, other])
+            out.grad_fn._cpp_node = backend.make_cpp_binary_node(
+                "SubBackward",
+                self._native,
+                other._native,
+                self._native.device_id,
+                make_inputs_meta([self, other]),
+            )
         return out
 
     def __rsub__(self, other):
@@ -604,6 +618,12 @@ class Tensor:
             if req_grad:
                 out.is_leaf = False
                 out.grad_fn = Node("MulScalarBackward", lambda g: g * val, [self])
+                out.grad_fn._cpp_node = backend.make_cpp_scalar_scale_node(
+                    "MulScalarBackward",
+                    val,
+                    self._native.device_id,
+                    make_inputs_meta([self]),
+                )
             return out
 
         other = other if isinstance(other, Tensor) else Tensor(other, device=self.device)
@@ -615,6 +635,13 @@ class Tensor:
         if req_grad:
             out.is_leaf = False
             out.grad_fn = Node("MulBackward", lambda g: (g * other, g * self), [self, other])
+            out.grad_fn._cpp_node = backend.make_cpp_binary_node(
+                "MulBackward",
+                self._native,
+                other._native,
+                self._native.device_id,
+                make_inputs_meta([self, other]),
+            )
         return out
 
     def __rmul__(self, other):
@@ -635,6 +662,13 @@ class Tensor:
             out.is_leaf = False
             out.grad_fn = Node(
                 "DivBackward", lambda g: (g / other, -g * self / (other * other)), [self, other]
+            )
+            out.grad_fn._cpp_node = backend.make_cpp_binary_node(
+                "DivBackward",
+                self._native,
+                other._native,
+                self._native.device_id,
+                make_inputs_meta([self, other]),
             )
         return out
 
@@ -776,6 +810,13 @@ class Tensor:
                 return g_self, g_other
 
             out.grad_fn = Node("MatmulBackward", matmul_backward, inputs)
+            if bias is None:
+                out.grad_fn._cpp_node = backend.make_cpp_matmul_node(
+                    self._native,
+                    other._native,
+                    self._native.device_id,
+                    make_inputs_meta(inputs),
+                )
         return out
 
     def __matmul__(self, other) -> "Tensor":
@@ -1408,6 +1449,15 @@ class Tensor:
                 out.is_leaf = False
                 orig_shape = self.shape
                 out.grad_fn = Node("SumAllBackward", lambda g: g.expand(orig_shape), [self])
+                out.grad_fn._cpp_node = backend.make_cpp_reduce_node(
+                    list(orig_shape),
+                    -999999,
+                    keepdim,
+                    False,
+                    1.0,
+                    self._native.device_id,
+                    make_inputs_meta([self]),
+                )
             return out
 
         if isinstance(dim, (list, tuple)):

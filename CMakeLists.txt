@@ -171,6 +171,7 @@ set(SLANG_KERNELS
     gemm_quant:gemm_quant_kernel
     gemm_quant:quantize_pack_weights
     gemm_quant:amp_unscale_check
+    check_numerics:check_numerics
 )
 
 macro(vulkann_add_slang_autodiff_shader SLANG_FILE FWD_ENTRY BWD_ENTRY)
@@ -203,6 +204,7 @@ add_custom_target(vulkann_shaders ALL DEPENDS ${SPV_OUTPUTS})
 # ----------------------------------------------------------------------------
 # Extension module
 set(SOURCES
+    src/autograd/engine.cpp
     src/runtime/vk_context.cpp
     src/runtime/vk_graph.cpp
     src/runtime/vk_memory.cpp

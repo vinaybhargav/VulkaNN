@@ -127,6 +127,9 @@ class VulkanDeviceContext
     bool pipeline_cache_dirty = false;
     VkBuffer dummy_buffer = VK_NULL_HANDLE;
     VkDeviceMemory dummy_memory = VK_NULL_HANDLE;
+    VkBuffer anomaly_buffer = VK_NULL_HANDLE;
+    VkDeviceMemory anomaly_memory = VK_NULL_HANDLE;
+    uint32_t *anomaly_mapped = nullptr;
     BreadcrumbRing breadcrumbs;
 
     VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev);

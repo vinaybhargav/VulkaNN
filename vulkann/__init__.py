@@ -37,7 +37,7 @@ from .tensor import (
 from .tensor import bool_dtype as _bool_dtype
 from .testing import gradcheck
 
-__version__ = "0.2.4"
+__version__ = "0.2.5"
 
 _rng_lock = threading.Lock()
 _rng_seed: _builtins.int = 0x5DEECE66D

@@ -107,8 +107,71 @@ class DebugRuntime
         return sync_events_.load(std::memory_order_relaxed);
     }
 
+    // Zero-stall GPU NaN/Inf anomaly sentinel (vulkann.debug.detect_anomaly)
+    bool detect_anomaly_enabled() const noexcept
+    {
+        return anomaly_depth_.load(std::memory_order_relaxed) > 0;
+    }
+
+    void push_detect_anomaly(bool enabled) noexcept
+    {
+        tl_anomaly_stack().push_back(enabled);
+        if (enabled)
+        {
+            anomaly_depth_.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    void pop_detect_anomaly() noexcept
+    {
+        auto &st = tl_anomaly_stack();
+        if (!st.empty())
+        {
+            if (st.back())
+            {
+                anomaly_depth_.fetch_sub(1, std::memory_order_relaxed);
+            }
+            st.pop_back();
+        }
+    }
+
+    struct OpSite
+    {
+        std::string op_name;
+        std::string file;
+        int line = 0;
+    };
+
+    uint32_t register_op_site(std::string op_name, std::string file, int line)
+    {
+        std::lock_guard<std::mutex> lk(op_site_mutex_);
+        const uint32_t id = static_cast<uint32_t>(op_sites_.size()) + 1u;
+        op_sites_.push_back(OpSite{std::move(op_name), std::move(file), line});
+        return id;
+    }
+
+    OpSite lookup_op_site(uint32_t op_id) const
+    {
+        std::lock_guard<std::mutex> lk(op_site_mutex_);
+        if (op_id >= 1u && op_id <= op_sites_.size())
+        {
+            return op_sites_[op_id - 1u];
+        }
+        return OpSite{};
+    }
+
   private:
     DebugRuntime() = default;
+
+    static std::vector<bool> &tl_anomaly_stack()
+    {
+        thread_local std::vector<bool> stack;
+        return stack;
+    }
+
+    std::atomic<int32_t> anomaly_depth_{0};
+    mutable std::mutex op_site_mutex_;
+    std::vector<OpSite> op_sites_;
 
     static std::vector<SyncWarnMode> &tl_sync_stack()
     {

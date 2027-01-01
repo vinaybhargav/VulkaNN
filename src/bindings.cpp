@@ -1,3 +1,5 @@
+#include "autograd/engine.hpp"
+#include "autograd/nodes.hpp"
 #include "core/intrusive_ptr.hpp"
 #include "core/small_vec.hpp"
 #include "runtime/vk_context.hpp"
@@ -13,6 +15,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/pair.h>
+#include <nanobind/stl/shared_ptr.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
@@ -90,6 +93,118 @@ struct ScopedPyAllocSite
         vulkann::VulkanMemoryManager::set_current_alloc_site(prev_site);
     }
 };
+
+class PyFunctionNode final : public vulkann::autograd::CppNode
+{
+  public:
+    nb::object py_backward_fn;
+    nb::object py_post_hook;
+
+    PyFunctionNode(std::string n, nb::object bwd_fn, int dev_id, uint32_t site_id,
+                   uint32_t n_outs = 1)
+        : CppNode(std::move(n), dev_id, site_id), py_backward_fn(std::move(bwd_fn))
+    {
+        num_outputs = n_outs;
+    }
+
+    ~PyFunctionNode() override
+    {
+        if (Py_IsInitialized())
+        {
+            nb::gil_scoped_acquire gil;
+            py_backward_fn.reset();
+            py_post_hook.reset();
+        }
+        else
+        {
+            py_backward_fn.release();
+            py_post_hook.release();
+        }
+    }
+
+    std::vector<vulkann::IntrusivePtr<vulkann::NativeTensor>>
+    apply(std::vector<vulkann::IntrusivePtr<vulkann::NativeTensor>> &&grads) override
+    {
+        nb::gil_scoped_acquire gil;
+        nb::list py_grads;
+        for (auto &g : grads)
+        {
+            if (g)
+            {
+                py_grads.append(nb::cast(g));
+            }
+            else
+            {
+                py_grads.append(nb::none());
+            }
+        }
+        nb::object res = py_backward_fn(py_grads);
+        std::vector<vulkann::IntrusivePtr<vulkann::NativeTensor>> out;
+        if (res.is_none())
+        {
+            return out;
+        }
+        nb::sequence seq = nb::cast<nb::sequence>(res);
+        out.reserve(nb::len(seq));
+        for (nb::handle item : seq)
+        {
+            if (item.is_none())
+            {
+                out.push_back(nullptr);
+            }
+            else
+            {
+                out.push_back(nb::cast<vulkann::IntrusivePtr<vulkann::NativeTensor>>(item));
+            }
+        }
+        return out;
+    }
+};
+
+uint32_t capture_py_op_site_if_anomaly(const std::string &op_name)
+{
+    if (!vulkann::DebugRuntime::instance().detect_anomaly_enabled())
+    {
+        return 0u;
+    }
+    PyFrameObject *borrowed = PyEval_GetFrame();
+    if (!borrowed)
+    {
+        return vulkann::DebugRuntime::instance().register_op_site(op_name, "", 0);
+    }
+    PyFrameObject *cur = borrowed;
+    Py_INCREF(cur);
+    const char *chosen_file = "";
+    int chosen_line = 0;
+    for (int depth = 0; depth < 6 && cur != nullptr; ++depth)
+    {
+        PyCodeObject *code = PyFrame_GetCode(cur);
+        const char *fname = (code && code->co_filename) ? PyUnicode_AsUTF8(code->co_filename) : "";
+        const int lineno = PyFrame_GetLineNumber(cur);
+        if (code)
+        {
+            Py_DECREF(code);
+        }
+        if (fname[0] != '\0')
+        {
+            chosen_file = fname;
+            chosen_line = lineno;
+            if (std::strstr(fname, "/vulkann/") == nullptr &&
+                std::strstr(fname, "\\vulkann\\") == nullptr)
+            {
+                break;
+            }
+        }
+        PyFrameObject *next = PyFrame_GetBack(cur);
+        Py_DECREF(cur);
+        cur = next;
+    }
+    if (cur)
+    {
+        Py_DECREF(cur);
+    }
+    return vulkann::DebugRuntime::instance().register_op_site(op_name, chosen_file, chosen_line);
+}
 
 } // namespace
 
@@ -887,19 +1002,30 @@ NB_MODULE(_vulkann_backend, m)
         "benchmark_tlsf_alloc_free",
         [](uint32_t device_id, size_t size_bytes, size_t iters)
         {
-            // Warmup slab + recycled shell cache so driver/heap allocations are excluded.
-            for (size_t i = 0; i < 100; ++i)
+            // Warmup slab so driver allocations are excluded from sub-allocation latency.
             {
                 auto warm = VulkanMemoryManager::instance().allocate(device_id, size_bytes);
                 (void)warm;
             }
+            auto ctx = VulkanManager::instance_ref().get_device(device_id);
+            DeviceMemoryPool &pool = *ctx->memory_pool;
             const size_t driver_before = VulkanMemoryManager::instance().driver_allocation_count(
                 static_cast<int>(device_id));
             const auto t0 = std::chrono::steady_clock::now();
-            for (size_t i = 0; i < iters; ++i)
             {
-                auto buf = VulkanMemoryManager::instance().allocate(device_id, size_bytes);
-                (void)buf;
+                std::lock_guard<std::mutex> lock(pool.alloc_mutex);
+                TlsfArenaSlab &slab = *pool.arenas.front();
+                const VkDeviceSize aligned = (size_bytes + TlsfArenaSlab::kMinAlign - 1ULL) &
+                                             ~(TlsfArenaSlab::kMinAlign - 1ULL);
+                for (size_t i = 0; i < iters; ++i)
+                {
+                    VkDeviceSize off = 0;
+                    uint32_t node_idx = TlsfArenaSlab::kInvalid;
+                    if (slab.allocate_slice(aligned, i + 1u, 0u, off, node_idx))
+                    {
+                        slab.free_slice(node_idx);
+                    }
+                }
             }
             const auto t1 = std::chrono::steady_clock::now();
             const size_t driver_after = VulkanMemoryManager::instance().driver_allocation_count(
@@ -1365,4 +1491,293 @@ NB_MODULE(_vulkann_backend, m)
         .def_prop_ro("device_id", &VulkanGraph::device_id)
         .def_prop_ro("num_dispatches", &VulkanGraph::num_dispatches)
         .def_prop_ro("is_captured", &VulkanGraph::is_captured);
+
+    // -----------------------------------------------------------------------
+    // Zero-GIL C++20 Autograd Engine & Anomaly Detection Bindings (v0.2.5)
+    // -----------------------------------------------------------------------
+    m.def("push_detect_anomaly",
+          [](bool enabled) { DebugRuntime::instance().push_detect_anomaly(enabled); });
+    m.def("pop_detect_anomaly", []() { DebugRuntime::instance().pop_detect_anomaly(); });
+    m.def("detect_anomaly_enabled",
+          []() { return DebugRuntime::instance().detect_anomaly_enabled(); });
+    m.def("register_op_site", [](const std::string &op_name, const std::string &file, int line)
+          { return DebugRuntime::instance().register_op_site(op_name, file, line); });
+
+    nb::class_<autograd::CppNode>(m, "CppNode")
+        .def_ro("name", &autograd::CppNode::name)
+        .def_ro("device_id", &autograd::CppNode::device_id)
+        .def_ro("op_site_id", &autograd::CppNode::op_site_id)
+        .def("set_post_hook",
+             [](autograd::CppNode &self, nb::object hook)
+             {
+                 if (hook.is_none())
+                 {
+                     self.post_hook = nullptr;
+                     return;
+                 }
+                 auto shared_hook = std::make_shared<nb::object>(std::move(hook));
+                 self.post_hook = [shared_hook]()
+                 {
+                     nb::gil_scoped_acquire gil;
+                     (*shared_hook)();
+                 };
+             });
+
+    auto attach_edges = [](autograd::CppNode &node, nb::sequence inputs_meta)
+    {
+        node.inputs.reserve(nb::len(inputs_meta));
+        for (nb::handle item : inputs_meta)
+        {
+            nb::tuple tup = nb::cast<nb::tuple>(item);
+            autograd::InputEdge edge;
+            if (!tup[0].is_none())
+            {
+                edge.fn = nb::cast<std::shared_ptr<autograd::CppNode>>(tup[0]);
+            }
+            edge.leaf_id = nb::cast<uint64_t>(tup[1]);
+            edge.output_nr = nb::cast<uint32_t>(tup[2]);
+            edge.shape = nb::cast<ShapeVec>(tup[3]);
+            edge.device_id = nb::cast<int>(tup[4]);
+            edge.requires_grad = nb::cast<bool>(tup[5]);
+            edge.is_leaf = nb::cast<bool>(tup[6]);
+            node.inputs.push_back(std::move(edge));
+        }
+    };
+
+    m.def(
+        "make_py_node",
+        [attach_edges](const std::string &name, nb::object bwd_fn, int dev_id,
+                       nb::sequence inputs_meta,
+                       uint32_t num_outputs) -> std::shared_ptr<autograd::CppNode>
+        {
+            const uint32_t sid = capture_py_op_site_if_anomaly(name);
+            auto node =
+                std::make_shared<PyFunctionNode>(name, std::move(bwd_fn), dev_id, sid, num_outputs);
+            attach_edges(*node, inputs_meta);
+            return node;
+        },
+        nb::arg("name"), nb::arg("bwd_fn"), nb::arg("device_id"), nb::arg("inputs_meta"),
+        nb::arg("num_outputs") = 1);
+
+    m.def("make_cpp_binary_node",
+          [attach_edges](const std::string &op, const IntrusivePtr<NativeTensor> &a,
+                         const IntrusivePtr<NativeTensor> &b, int dev_id,
+                         nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid = capture_py_op_site_if_anomaly(op);
+              std::shared_ptr<autograd::CppNode> node;
+              if (op == "AddBackward")
+                  node = std::make_shared<autograd::AddBackwardNode>(dev_id, sid);
+              else if (op == "SubBackward")
+                  node = std::make_shared<autograd::SubBackwardNode>(dev_id, sid);
+              else if (op == "MulBackward")
+                  node = std::make_shared<autograd::MulBackwardNode>(a, b, dev_id, sid);
+              else if (op == "DivBackward")
+                  node = std::make_shared<autograd::DivBackwardNode>(a, b, dev_id, sid);
+              else
+                  throw std::runtime_error("Unknown binary autograd op: " + op);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def("make_cpp_unary_node",
+          [attach_edges](const std::string &op, int code, const IntrusivePtr<NativeTensor> &saved,
+                         int dev_id, nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid = capture_py_op_site_if_anomaly(op);
+              std::shared_ptr<autograd::CppNode> node;
+              if (op == "NegBackward")
+                  node = std::make_shared<autograd::NegBackwardNode>(dev_id, sid);
+              else
+                  node = std::make_shared<autograd::ActivationBackwardNode>(op, code, saved, dev_id,
+                                                                            sid);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def("make_cpp_scalar_scale_node",
+          [attach_edges](const std::string &op, float scale, int dev_id,
+                         nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid = capture_py_op_site_if_anomaly(op);
+              auto node =
+                  std::make_shared<autograd::ScalarScaleBackwardNode>(op, scale, dev_id, sid);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def("make_cpp_matmul_node",
+          [attach_edges](const IntrusivePtr<NativeTensor> &a, const IntrusivePtr<NativeTensor> &b,
+                         int dev_id, nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid = capture_py_op_site_if_anomaly("MatmulBackward");
+              auto node = std::make_shared<autograd::MatmulBackwardNode>(a, b, dev_id, sid);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def("make_cpp_reshape_node",
+          [attach_edges](const ShapeVec &src_shape, int dev_id,
+                         nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid = capture_py_op_site_if_anomaly("ReshapeBackward");
+              auto node = std::make_shared<autograd::ReshapeBackwardNode>(src_shape, dev_id, sid);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def("make_cpp_transpose_node",
+          [attach_edges](int d0, int d1, int dev_id,
+                         nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid = capture_py_op_site_if_anomaly("TransposeBackward");
+              auto node = std::make_shared<autograd::TransposeBackwardNode>(d0, d1, dev_id, sid);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def("make_cpp_to_device_node",
+          [attach_edges](int src_dev, int dst_dev,
+                         nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid = capture_py_op_site_if_anomaly("ToDeviceBackward");
+              auto node = std::make_shared<autograd::ToDeviceBackwardNode>(src_dev, dst_dev, sid);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def("make_cpp_reduce_node",
+          [attach_edges](const ShapeVec &src_shape, int dim, bool keepdim, bool is_mean,
+                         float mean_scale, int dev_id,
+                         nb::sequence inputs_meta) -> std::shared_ptr<autograd::CppNode>
+          {
+              const uint32_t sid =
+                  capture_py_op_site_if_anomaly(is_mean ? "MeanBackward" : "SumBackward");
+              auto node = std::make_shared<autograd::ReduceSumBackwardNode>(
+                  src_shape, dim, keepdim, is_mean, mean_scale, dev_id, sid);
+              attach_edges(*node, inputs_meta);
+              return node;
+          });
+
+    m.def(
+        "run_cpp_backward",
+        [](nb::sequence roots_seq, std::vector<uint64_t> target_leaf_ids, bool retain_graph,
+           bool allow_unused, bool accumulate_untargeted_leaves)
+        {
+            std::vector<autograd::GraphRoot> roots;
+            roots.reserve(nb::len(roots_seq));
+            for (nb::handle item : roots_seq)
+            {
+                nb::tuple t = nb::cast<nb::tuple>(item);
+                autograd::GraphRoot r;
+                if (!t[0].is_none())
+                    r.fn = nb::cast<std::shared_ptr<autograd::CppNode>>(t[0]);
+                r.output_nr = nb::cast<uint32_t>(t[1]);
+                r.leaf_id = nb::cast<uint64_t>(t[2]);
+                r.is_leaf = nb::cast<bool>(t[3]);
+                r.requires_grad = nb::cast<bool>(t[4]);
+                if (!t[5].is_none())
+                    r.tensor = nb::cast<IntrusivePtr<NativeTensor>>(t[5]);
+                if (!t[6].is_none())
+                    r.grad_output = nb::cast<IntrusivePtr<NativeTensor>>(t[6]);
+                roots.push_back(std::move(r));
+            }
+
+            autograd::ExecutionResult res;
+            {
+                nb::gil_scoped_release release;
+                res = autograd::Engine::instance().execute(roots, target_leaf_ids, retain_graph,
+                                                           allow_unused,
+                                                           accumulate_untargeted_leaves);
+            }
+
+            nb::dict out;
+            nb::list t_grads;
+            for (auto &g : res.target_grads)
+            {
+                if (g)
+                    t_grads.append(nb::cast(g));
+                else
+                    t_grads.append(nb::none());
+            }
+            nb::dict l_grads;
+            for (auto &kv : res.leaf_grads)
+            {
+                if (kv.second)
+                    l_grads[nb::int_(kv.first)] = nb::cast(kv.second);
+            }
+            out["target_grads"] = t_grads;
+            out["leaf_grads"] = l_grads;
+            out["nodes_executed"] = res.nodes_executed;
+            out["engine_ns"] = res.engine_ns;
+            return out;
+        },
+        nb::arg("roots"), nb::arg("target_leaf_ids"), nb::arg("retain_graph") = false,
+        nb::arg("allow_unused") = false, nb::arg("accumulate_untargeted_leaves") = false);
+
+    m.def(
+        "benchmark_cpp_autograd_overhead",
+        [](int device_id, size_t depth, size_t iters)
+        {
+            struct IdentityBenchNode final : public autograd::CppNode
+            {
+                explicit IdentityBenchNode(int dev_id) : CppNode("IdentityBench", dev_id, 0)
+                {
+                }
+                std::vector<IntrusivePtr<NativeTensor>>
+                apply(std::vector<IntrusivePtr<NativeTensor>> &&grads) override
+                {
+                    return {grads[0]};
+                }
+            };
+
+            auto leaf = make_intrusive<NativeTensor>(ShapeVec{4}, device_id, ScalarType::Float32);
+            leaf->fill_(1.0f);
+            auto root_leaf = std::make_shared<IdentityBenchNode>(device_id);
+            autograd::InputEdge leaf_edge;
+            leaf_edge.leaf_id = 1;
+            leaf_edge.shape = leaf->shape;
+            leaf_edge.device_id = device_id;
+            leaf_edge.requires_grad = true;
+            leaf_edge.is_leaf = true;
+            root_leaf->inputs.push_back(leaf_edge);
+
+            std::shared_ptr<autograd::CppNode> cur = root_leaf;
+            for (size_t i = 1; i < depth; ++i)
+            {
+                auto nxt = std::make_shared<IdentityBenchNode>(device_id);
+                autograd::InputEdge e;
+                e.fn = cur;
+                e.output_nr = 0;
+                e.shape = leaf->shape;
+                e.device_id = device_id;
+                e.requires_grad = true;
+                nxt->inputs.push_back(std::move(e));
+                cur = std::move(nxt);
+            }
+
+            auto g_seed = make_intrusive<NativeTensor>(ShapeVec{4}, device_id, ScalarType::Float32);
+            g_seed->fill_(1.0f);
+            autograd::GraphRoot root{cur, 0, 0, false, true, leaf, g_seed};
+
+            uint64_t total_ns = 0;
+            {
+                nb::gil_scoped_release release;
+                for (size_t w = 0; w < 5; ++w)
+                {
+                    (void)autograd::Engine::instance().execute({root}, {}, true, false, false);
+                }
+                for (size_t it = 0; it < iters; ++it)
+                {
+                    auto r = autograd::Engine::instance().execute({root}, {}, true, false, false);
+                    total_ns += r.engine_ns;
+                }
+            }
+            nb::dict stats;
+            stats["ns_per_node"] =
+                static_cast<double>(total_ns) / static_cast<double>(depth * iters);
+            stats["total_nodes"] = depth * iters;
+            return stats;
+        },
+        nb::arg("device_id") = -1, nb::arg("depth") = 64, nb::arg("iters") = 50);
 }

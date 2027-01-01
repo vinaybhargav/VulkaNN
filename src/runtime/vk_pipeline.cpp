@@ -536,4 +536,68 @@ void VulkanPipelineManager::dispatch(uint32_t device_id, KernelId kid,
         buffers);
 }
 
+void VulkanPipelineManager::dispatch_check_numerics(uint32_t device_id, VulkanBuffer *data_buf,
+                                                    VkBuffer anomaly_buf,
+                                                    const void *push_constants,
+                                                    size_t push_constants_size,
+                                                    uint32_t group_count_x)
+{
+    if (group_count_x == 0 || data_buf == nullptr || anomaly_buf == VK_NULL_HANDLE)
+    {
+        return;
+    }
+    auto dev = VulkanManager::instance_ref().get_device(device_id);
+    PipelineRecord &rec =
+        get_or_create_pipeline(*dev, KernelId::check_numerics, 2u, push_constants_size);
+    const bool use_push = dev->has_push_descriptor && dev->cmd_push_descriptor_set != nullptr;
+    std::array<VulkanBuffer *, 1> keep_bufs{data_buf};
+
+    dev->record_dispatch(
+        [&](VkCommandBuffer cmd) -> DescriptorAllocation
+        {
+            VkDescriptorBufferInfo buf_infos[2]{};
+            buf_infos[0].buffer = data_buf->buffer;
+            buf_infos[0].offset = data_buf->arena_offset;
+            buf_infos[0].range = data_buf->size;
+            buf_infos[1].buffer = anomaly_buf;
+            buf_infos[1].offset = 0;
+            buf_infos[1].range = 64;
+
+            VkDescriptorSet desc_set = VK_NULL_HANDLE;
+            if (!use_push)
+            {
+                desc_set = allocate_descriptor_set(*dev, rec, KernelId::check_numerics);
+            }
+
+            VkWriteDescriptorSet writes[2]{};
+            for (uint32_t i = 0; i < 2; ++i)
+            {
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = desc_set;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[i].pBufferInfo = &buf_infos[i];
+            }
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rec.compute_pipeline);
+            if (use_push)
+            {
+                dev->cmd_push_descriptor_set(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                             rec.pipeline_layout, 0, 2, writes);
+            }
+            else
+            {
+                vkUpdateDescriptorSets(dev->device, 2, writes, 0, nullptr);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rec.pipeline_layout, 0,
+                                        1, &desc_set, 0, nullptr);
+            }
+            vkCmdPushConstants(cmd, rec.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                               static_cast<uint32_t>(push_constants_size), push_constants);
+            vkCmdDispatch(cmd, group_count_x, 1u, 1u);
+            return DescriptorAllocation{rec.desc_pool, desc_set};
+        },
+        keep_bufs);
+}
+
 } // namespace vulkann

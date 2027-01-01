@@ -492,6 +492,28 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
         {
             throw std::runtime_error("Failed to allocate/bind per-device dummy_buffer");
         }
+        // Per-device 64-byte host-coherent NaN/Inf anomaly sentinel buffer
+        if (vkCreateBuffer(device, &binfo, nullptr, &anomaly_buffer) == VK_SUCCESS)
+        {
+            VkMemoryRequirements areqs{};
+            vkGetBufferMemoryRequirements(device, anomaly_buffer, &areqs);
+            VkMemoryAllocateInfo aa{};
+            aa.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            aa.allocationSize = areqs.size;
+            aa.memoryTypeIndex =
+                find_memory_type(areqs.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            if (vkAllocateMemory(device, &aa, nullptr, &anomaly_memory) == VK_SUCCESS &&
+                vkBindBufferMemory(device, anomaly_buffer, anomaly_memory, 0) == VK_SUCCESS)
+            {
+                void *amapped = nullptr;
+                if (vkMapMemory(device, anomaly_memory, 0, 64, 0, &amapped) == VK_SUCCESS)
+                {
+                    std::memset(amapped, 0, 64);
+                    anomaly_mapped = static_cast<uint32_t *>(amapped);
+                }
+            }
+        }
         void *mapped = nullptr;
         if (vkMapMemory(device, dummy_memory, 0, 64, 0, &mapped) == VK_SUCCESS && mapped)
         {
@@ -551,6 +573,21 @@ VulkanDeviceContext::~VulkanDeviceContext()
         {
             vkFreeMemory(device, breadcrumbs.memory, nullptr);
             breadcrumbs.memory = VK_NULL_HANDLE;
+        }
+        if (anomaly_mapped != nullptr && anomaly_memory != VK_NULL_HANDLE)
+        {
+            vkUnmapMemory(device, anomaly_memory);
+            anomaly_mapped = nullptr;
+        }
+        if (anomaly_buffer != VK_NULL_HANDLE)
+        {
+            vkDestroyBuffer(device, anomaly_buffer, nullptr);
+            anomaly_buffer = VK_NULL_HANDLE;
+        }
+        if (anomaly_memory != VK_NULL_HANDLE)
+        {
+            vkFreeMemory(device, anomaly_memory, nullptr);
+            anomaly_memory = VK_NULL_HANDLE;
         }
         if (dummy_buffer != VK_NULL_HANDLE)
         {
