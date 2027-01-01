@@ -77,17 +77,24 @@ jobs:
       - name: Build a wheel
         run: .venv/bin/pip wheel . --no-build-isolation --no-deps -w dist
 
-      - name: Install the wheel outside the source tree and run it
+      - name: Install the wheel outside the source tree and run it (zero-dep then numpy)
         run: |
           python -m venv /tmp/wheeltest
-          /tmp/wheeltest/bin/pip install dist/*.whl numpy
+          /tmp/wheeltest/bin/pip install dist/*.whl
           cd /tmp
+          /tmp/wheeltest/bin/python -c "
+          import vulkann as torch
+          print('version:', torch.__version__)
+          x = torch.tensor([1.0, 2.0, 3.0], requires_grad=True)
+          (x * x).sum().backward()
+          print('grad (no numpy):', x.grad.tolist())
+          print('devices:', torch.vulkan.device_count())
+          "
+          /tmp/wheeltest/bin/pip install numpy
           /tmp/wheeltest/bin/python -c "
           import numpy as np
           import vulkann as torch
-          print('version:', torch.__version__)
           x = torch.tensor(np.array([1.0, 2.0, 3.0], np.float32), requires_grad=True)
           (x * x).sum().backward()
-          print('grad:', x.grad.numpy())
-          print('devices:', torch.vulkan.device_count())
+          print('grad (numpy):', x.grad.numpy())
           "

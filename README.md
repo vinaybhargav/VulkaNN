@@ -292,8 +292,15 @@ model.load_state_dict(state_dict)
 - **C++20 Compiler**: GCC $\ge 11$ or Clang $\ge 14$
 - **CMake**: $\ge 3.18$
 - **Vulkan Loader & Headers**: `libvulkan-dev` / `vulkan-headers` ($\ge 1.2$)
-- **Slang Compiler**: `slangc` $\ge 2024.1$ (from LunarG Vulkan SDK or package manager)
-- **Python**: $\ge 3.8$ with `numpy`, `pytest`, `ruff`
+- **Slang Compiler**: `slangc` & `libslang-compiler` $\ge 2024.1$ (from LunarG Vulkan SDK, official Slang release tarball, or package manager)
+- **Python**: $\ge 3.10$ with **zero required runtime dependencies** (`numpy` optional for `.numpy()` interop; `pytest`, `ruff`, `nanobind`, `scikit-build-core` for dev/build)
+
+### What's New in `0.2.x`
+- **C++20 Core & `nanobind`:** Inline `SmallVec<int64_t, 6>`, atomic `IntrusivePtr`, lock-free per-device `KernelId` dispatch table, and shared `shaders/kernel_params.h`.
+- **Zero-Dependency Python Core & SIMD CPU:** `dependencies = []`, native `memoryview` / `from_dlpack` / `safetensors`, plus OpenMP/SIMD `TensorIterator` CPU kernels.
+- **Per-Device `TLSF` Arena & `BDA`:** $O(1)$ `<bit>` TLSF sub-allocator with recycled buffer shells, Vulkan 1.2 `VK_KHR_buffer_device_address` (`data_ptr()`), and `torch.vulkan.memory_summary()` / `memory_snapshot()`.
+- **Zero-GIL C++20 Autograd & `vulkann.debug`:** Per-device C++ worker queues, zero-stall GPU `NaN`/`Inf` sentinel (`detect_anomaly`), `warn_on_sync`, crash breadcrumbs, `GradMonitor`, `compare_devices`, `overfit_single_batch`, and `check_replica_drift`.
+- **`@vulkann.compile` v2:** `SymInt` symbolic shapes, in-process `libslang-compiler` pointwise fusion with disk cache, interval-coloring liveness report, and `vulkann.compile.explain()`.
 
 ### Build from Source
 

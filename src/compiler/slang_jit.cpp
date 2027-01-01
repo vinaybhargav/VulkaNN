@@ -5,8 +5,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <shader-slang/slang-com-ptr.h>
-#include <shader-slang/slang.h>
+#include <slang-com-ptr.h>
+#include <slang.h>
 #include <stdexcept>
 
 namespace vulkann
