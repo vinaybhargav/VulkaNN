@@ -94,36 +94,18 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
 
         if (num_vec4 > 0)
         {
-            struct
-            {
-                uint32_t num_vec4;
-                uint32_t op_type;
-                float scalar_b;
-                uint32_t is_b_scalar;
-            } pc{num_vec4, op_type, 0.0f, 0};
+            BinaryVec4Params pc{num_vec4, op_type, 0.0f, 0};
 
             uint32_t groups = (num_vec4 + 255) / 256;
             VulkanPipelineManager::instance().dispatch(
-                device_id, "elementwise_binary_vec4", {gpu_buf(), other->gpu_buf(), out->gpu_buf()},
-                &pc, sizeof(pc), groups);
+                device_id, KernelId::elementwise_binary_vec4,
+                {gpu_buf(), other->gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), groups);
         }
 
         uint32_t tail_count = static_cast<uint32_t>(numel % 4);
         if (tail_count > 0)
         {
-            struct
-            {
-                uint32_t total_elements;
-                uint32_t op_type;
-                uint32_t ndim;
-                uint32_t is_b_scalar;
-                float scalar_b;
-                uint32_t offsetA;
-                uint32_t offsetB;
-                uint32_t shape[6];
-                uint32_t strideA[6];
-                uint32_t strideB[6];
-            } pc{};
+            BinaryBroadcastParams pc{};
             pc.total_elements = static_cast<uint32_t>(numel);
             pc.op_type = op_type;
             pc.ndim = 0;
@@ -131,7 +113,7 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
 
             uint32_t groups = (static_cast<uint32_t>(numel) + 255) / 256;
             VulkanPipelineManager::instance().dispatch(
-                device_id, "elementwise_binary_broadcast",
+                device_id, KernelId::elementwise_binary_broadcast,
                 {gpu_buf(), other->gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), groups);
         }
         return out;
@@ -143,19 +125,7 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
         auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
         if (out->numel == 0)
             return out;
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t op_type;
-            uint32_t ndim;
-            uint32_t is_b_scalar;
-            float scalar_b;
-            uint32_t offsetA;
-            uint32_t offsetB;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideB[6];
-        } pc{};
+        BinaryBroadcastParams pc{};
         pc.total_elements = static_cast<uint32_t>(out->numel);
         pc.op_type = op_type;
         pc.ndim = 0;
@@ -164,9 +134,9 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
         pc.offsetB = static_cast<uint32_t>(other->storage_offset);
 
         uint32_t groups = (static_cast<uint32_t>(out->numel) + 255) / 256;
-        VulkanPipelineManager::instance().dispatch(device_id, "elementwise_binary_broadcast",
-                                                   {gpu_buf(), other->gpu_buf(), out->gpu_buf()},
-                                                   &pc, sizeof(pc), groups);
+        VulkanPipelineManager::instance().dispatch(
+            device_id, KernelId::elementwise_binary_broadcast,
+            {gpu_buf(), other->gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), groups);
         return out;
     }
 
@@ -196,19 +166,7 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
     if (out->numel == 0)
         return out;
 
-    struct
-    {
-        uint32_t total_elements;
-        uint32_t op_type;
-        uint32_t ndim;
-        uint32_t is_b_scalar;
-        float scalar_b;
-        uint32_t offsetA;
-        uint32_t offsetB;
-        uint32_t shape[6];
-        uint32_t strideA[6];
-        uint32_t strideB[6];
-    } pc{};
+    BinaryBroadcastParams pc{};
 
     pc.total_elements = static_cast<uint32_t>(out->numel);
     pc.op_type = op_type;
@@ -226,7 +184,7 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op(uint32_t op_type,
 
     uint32_t groups = (static_cast<uint32_t>(out->numel) + 255) / 256;
     VulkanPipelineManager::instance().dispatch(
-        device_id, "elementwise_binary_broadcast",
+        device_id, KernelId::elementwise_binary_broadcast,
         {a_ready->gpu_buf(), b_ready->gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), groups);
 
     return out;
@@ -299,9 +257,9 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, floa
                 float p2;
             } pc{static_cast<uint32_t>(numel), 15u, -1.0f, scalar_val};
             uint32_t groups = (static_cast<uint32_t>(numel) + 255) / 256;
-            VulkanPipelineManager::instance().dispatch(device_id, "elementwise_unary_scalar",
-                                                       {src->gpu_buf(), out->gpu_buf()}, &pc,
-                                                       sizeof(pc), groups);
+            VulkanPipelineManager::instance().dispatch(
+                device_id, KernelId::elementwise_unary_scalar, {src->gpu_buf(), out->gpu_buf()},
+                &pc, sizeof(pc), groups);
             return out;
         }
         auto scalar_t = NativeTensor::from_float_array(&scalar_val, {1}, device_id);
@@ -317,35 +275,17 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, floa
         uint32_t num_vec4 = static_cast<uint32_t>(numel / 4);
         if (num_vec4 > 0)
         {
-            struct
-            {
-                uint32_t num_vec4;
-                uint32_t op_type;
-                float scalar_b;
-                uint32_t is_b_scalar;
-            } pc{num_vec4, op_type, scalar_val, 1};
+            BinaryVec4Params pc{num_vec4, op_type, scalar_val, 1};
 
             uint32_t groups = (num_vec4 + 255) / 256;
-            VulkanPipelineManager::instance().dispatch(device_id, "elementwise_binary_vec4",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::elementwise_binary_vec4,
                                                        {gpu_buf(), gpu_buf(), out->gpu_buf()}, &pc,
                                                        sizeof(pc), groups);
         }
 
         if ((numel % 4 != 0) || num_vec4 == 0)
         {
-            struct
-            {
-                uint32_t total_elements;
-                uint32_t op_type;
-                uint32_t ndim;
-                uint32_t is_b_scalar;
-                float scalar_b;
-                uint32_t offsetA;
-                uint32_t offsetB;
-                uint32_t shape[6];
-                uint32_t strideA[6];
-                uint32_t strideB[6];
-            } b_pc{};
+            BinaryBroadcastParams b_pc{};
             b_pc.total_elements = static_cast<uint32_t>(numel);
             b_pc.op_type = op_type;
             b_pc.ndim = 0;
@@ -353,9 +293,9 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, floa
             b_pc.scalar_b = scalar_val;
 
             uint32_t groups = (static_cast<uint32_t>(numel) + 255) / 256;
-            VulkanPipelineManager::instance().dispatch(device_id, "elementwise_binary_broadcast",
-                                                       {gpu_buf(), gpu_buf(), out->gpu_buf()},
-                                                       &b_pc, sizeof(b_pc), groups);
+            VulkanPipelineManager::instance().dispatch(
+                device_id, KernelId::elementwise_binary_broadcast,
+                {gpu_buf(), gpu_buf(), out->gpu_buf()}, &b_pc, sizeof(b_pc), groups);
         }
         return out;
     }
@@ -367,19 +307,7 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, floa
         src = force_contiguous();
     }
 
-    struct
-    {
-        uint32_t total_elements;
-        uint32_t op_type;
-        uint32_t ndim;
-        uint32_t is_b_scalar;
-        float scalar_b;
-        uint32_t offsetA;
-        uint32_t offsetB;
-        uint32_t shape[6];
-        uint32_t strideA[6];
-        uint32_t strideB[6];
-    } b_pc{};
+    BinaryBroadcastParams b_pc{};
     b_pc.total_elements = static_cast<uint32_t>(numel);
     b_pc.op_type = op_type;
     b_pc.is_b_scalar = 1;
@@ -401,7 +329,7 @@ IntrusivePtr<NativeTensor> NativeTensor::binary_op_scalar(uint32_t op_type, floa
     }
 
     uint32_t groups = (static_cast<uint32_t>(numel) + 255) / 256;
-    VulkanPipelineManager::instance().dispatch(device_id, "elementwise_binary_broadcast",
+    VulkanPipelineManager::instance().dispatch(device_id, KernelId::elementwise_binary_broadcast,
                                                {src->gpu_buf(), src->gpu_buf(), out->gpu_buf()},
                                                &b_pc, sizeof(b_pc), groups);
     return out;
@@ -444,16 +372,10 @@ IntrusivePtr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1, fl
 
     if (num_vec4 > 0)
     {
-        struct
-        {
-            uint32_t num_vec4;
-            uint32_t op_type;
-            float param1;
-            float param2;
-        } pc{num_vec4, op_type, p1, p2};
+        UnaryParams pc{num_vec4, op_type, p1, p2};
 
         uint32_t groups = (num_vec4 + 255) / 256;
-        VulkanPipelineManager::instance().dispatch(device_id, "elementwise_unary_vec4",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::elementwise_unary_vec4,
                                                    {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                    groups);
     }
@@ -461,16 +383,10 @@ IntrusivePtr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1, fl
     uint32_t tail = static_cast<uint32_t>(numel % 4);
     if (tail > 0 || num_vec4 == 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t op_type;
-            float param1;
-            float param2;
-        } pc{static_cast<uint32_t>(numel), op_type, p1, p2};
+        UnaryScalarParams pc{static_cast<uint32_t>(numel), op_type, p1, p2};
 
         uint32_t groups = (static_cast<uint32_t>(numel) + 255) / 256;
-        VulkanPipelineManager::instance().dispatch(device_id, "elementwise_unary_scalar",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::elementwise_unary_scalar,
                                                    {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                    groups);
     }
@@ -480,8 +396,7 @@ IntrusivePtr<NativeTensor> NativeTensor::unary_op(uint32_t op_type, float p1, fl
 
 IntrusivePtr<NativeTensor> NativeTensor::autodiff_unary_fwd(uint32_t op_type, float param)
 {
-    auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
+    auto x_c = prepare_f32_dense(intrusive_from_this());
     auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
         return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
@@ -519,18 +434,12 @@ IntrusivePtr<NativeTensor> NativeTensor::autodiff_unary_fwd(uint32_t op_type, fl
         return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
     }
 
-    struct
-    {
-        uint32_t total_elements;
-        uint32_t op_type;
-        float param;
-        uint32_t _pad;
-    } pc{static_cast<uint32_t>(numel), op_type, param, 0u};
+    AutodiffParams pc{static_cast<uint32_t>(numel), op_type, param, 0u};
 
     uint32_t groups = (static_cast<uint32_t>(numel) + 255u) / 256u;
     auto x_buf = x_c->gpu_buf();
     auto out_buf = out->gpu_buf();
-    VulkanPipelineManager::instance().dispatch(device_id, "autodiff_unary_fwd",
+    VulkanPipelineManager::instance().dispatch(device_id, KernelId::autodiff_unary_fwd,
                                                {x_buf, x_buf, x_buf, out_buf, out_buf}, &pc,
                                                sizeof(pc), groups);
     return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
@@ -539,11 +448,8 @@ IntrusivePtr<NativeTensor> NativeTensor::autodiff_unary_fwd(uint32_t op_type, fl
 IntrusivePtr<NativeTensor>
 NativeTensor::autodiff_unary_bwd(uint32_t op_type, IntrusivePtr<NativeTensor> grad_out, float param)
 {
-    auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
-    auto g_c = (grad_out->dtype == ScalarType::Float32)
-                   ? grad_out->force_contiguous()
-                   : grad_out->cast(ScalarType::Float32)->force_contiguous();
+    auto x_c = prepare_f32_dense(intrusive_from_this());
+    auto g_c = prepare_f32_dense(grad_out);
     auto dx = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
         return (dtype == ScalarType::Float32) ? dx : dx->cast(dtype);
@@ -589,19 +495,13 @@ NativeTensor::autodiff_unary_bwd(uint32_t op_type, IntrusivePtr<NativeTensor> gr
         return (dtype == ScalarType::Float32) ? dx : dx->cast(dtype);
     }
 
-    struct
-    {
-        uint32_t total_elements;
-        uint32_t op_type;
-        float param;
-        uint32_t _pad;
-    } pc{static_cast<uint32_t>(numel), op_type, param, 0u};
+    AutodiffParams pc{static_cast<uint32_t>(numel), op_type, param, 0u};
 
     uint32_t groups = (static_cast<uint32_t>(numel) + 255u) / 256u;
     auto x_buf = x_c->gpu_buf();
     auto g_buf = g_c->gpu_buf();
     auto dx_buf = dx->gpu_buf();
-    VulkanPipelineManager::instance().dispatch(device_id, "autodiff_unary_bwd",
+    VulkanPipelineManager::instance().dispatch(device_id, KernelId::autodiff_unary_bwd,
                                                {x_buf, x_buf, g_buf, dx_buf, dx_buf}, &pc,
                                                sizeof(pc), groups);
     return (dtype == ScalarType::Float32) ? dx : dx->cast(dtype);
@@ -614,11 +514,8 @@ NativeTensor::autodiff_binary_fwd(uint32_t op_type, IntrusivePtr<NativeTensor> o
     {
         throw std::runtime_error("autodiff_binary_fwd: shapes and devices must match");
     }
-    auto a_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
-    auto b_c = (other->dtype == ScalarType::Float32)
-                   ? other->force_contiguous()
-                   : other->cast(ScalarType::Float32)->force_contiguous();
+    auto a_c = prepare_f32_dense(intrusive_from_this());
+    auto b_c = prepare_f32_dense(other);
     auto out = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
         return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
@@ -637,19 +534,13 @@ NativeTensor::autodiff_binary_fwd(uint32_t op_type, IntrusivePtr<NativeTensor> o
         return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
     }
 
-    struct
-    {
-        uint32_t total_elements;
-        uint32_t op_type;
-        float param;
-        uint32_t _pad;
-    } pc{static_cast<uint32_t>(numel), op_type, param, 0u};
+    AutodiffParams pc{static_cast<uint32_t>(numel), op_type, param, 0u};
 
     uint32_t groups = (static_cast<uint32_t>(numel) + 255u) / 256u;
     auto a_buf = a_c->gpu_buf();
     auto b_buf = b_c->gpu_buf();
     auto out_buf = out->gpu_buf();
-    VulkanPipelineManager::instance().dispatch(device_id, "autodiff_binary_fwd",
+    VulkanPipelineManager::instance().dispatch(device_id, KernelId::autodiff_binary_fwd,
                                                {a_buf, b_buf, a_buf, out_buf, out_buf}, &pc,
                                                sizeof(pc), groups);
     return (dtype == ScalarType::Float32) ? out : out->cast(dtype);
@@ -659,14 +550,9 @@ std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
 NativeTensor::autodiff_binary_bwd(uint32_t op_type, IntrusivePtr<NativeTensor> other,
                                   IntrusivePtr<NativeTensor> grad_out, float param)
 {
-    auto a_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
-    auto b_c = (other->dtype == ScalarType::Float32)
-                   ? other->force_contiguous()
-                   : other->cast(ScalarType::Float32)->force_contiguous();
-    auto g_c = (grad_out->dtype == ScalarType::Float32)
-                   ? grad_out->force_contiguous()
-                   : grad_out->cast(ScalarType::Float32)->force_contiguous();
+    auto a_c = prepare_f32_dense(intrusive_from_this());
+    auto b_c = prepare_f32_dense(other);
+    auto g_c = prepare_f32_dense(grad_out);
     auto da = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     auto db = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (numel == 0)
@@ -692,17 +578,11 @@ NativeTensor::autodiff_binary_bwd(uint32_t op_type, IntrusivePtr<NativeTensor> o
                 (other->dtype == ScalarType::Float32) ? db : db->cast(other->dtype)};
     }
 
-    struct
-    {
-        uint32_t total_elements;
-        uint32_t op_type;
-        float param;
-        uint32_t _pad;
-    } pc{static_cast<uint32_t>(numel), op_type, param, 0u};
+    AutodiffParams pc{static_cast<uint32_t>(numel), op_type, param, 0u};
 
     uint32_t groups = (static_cast<uint32_t>(numel) + 255u) / 256u;
     VulkanPipelineManager::instance().dispatch(
-        device_id, "autodiff_binary_bwd",
+        device_id, KernelId::autodiff_binary_bwd,
         {a_c->gpu_buf(), b_c->gpu_buf(), g_c->gpu_buf(), da->gpu_buf(), db->gpu_buf()}, &pc,
         sizeof(pc), groups);
     return {(dtype == ScalarType::Float32) ? da : da->cast(dtype),

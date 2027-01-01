@@ -30,6 +30,7 @@ from .autograd import no_grad, enable_grad, is_grad_enabled, backward
 from .graph import VulkanGraph, compile
 from .testing import gradcheck
 from . import amp
+from . import debug
 from . import nn
 from . import optim
 from . import utils
@@ -42,7 +43,7 @@ from . import _vulkann_backend as _backend
 import builtins as _builtins
 import threading
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 _rng_lock = threading.Lock()
 _rng_seed: _builtins.int = 0x5DEECE66D

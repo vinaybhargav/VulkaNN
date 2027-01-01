@@ -3,20 +3,7 @@
 // weight [1, C_out, K] @ col [N, K, HW_out] directly produces [N, C_out, H_out, W_out]
 // with zero intermediate transposes.
 
-struct Im2ColParams {
-    uint N;
-    uint C_in;
-    uint H_in;
-    uint W_in;
-    uint H_out;
-    uint W_out;
-    uint kH;
-    uint kW;
-    uint stride_h;
-    uint stride_w;
-    uint pad_h;
-    uint pad_w;
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> icIn;
 [[vk::binding(1, 0)]] RWStructuredBuffer<float> icOut;

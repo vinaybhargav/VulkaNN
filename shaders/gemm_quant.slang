@@ -9,14 +9,7 @@
 //   - bits == 4: 8 unsigned 4-bit nibbles (0..15, symmetric zero-point 8) packed per uint32 word
 //                w = float(int(nibble) - 8) * scale[n, k / group_size]
 
-struct QuantGemmParams {
-    uint M;
-    uint N;
-    uint K;
-    uint group_size;
-    uint bits;      // 4 or 8
-    uint has_bias;
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> qX;       // [M, K]
 [[vk::binding(1, 0)]] StructuredBuffer<uint> qW;        // packed [N, K / (32 / bits)]
@@ -73,13 +66,6 @@ void gemm_quant_kernel(uint3 tid : SV_DispatchThreadID, uniform QuantGemmParams 
     qY[m * pc.N + n] = acc;
 }
 
-struct QuantizePackParams {
-    uint N;
-    uint K;
-    uint group_size;
-    uint bits;
-};
-
 // Quantizes FP32 weight matrix qX [N, K] into packed uint32 qW [N, K / (32/bits)]
 // and per-group FP32 scales qY [N, K / group_size].
 // Dispatched with 1 thread per (n, group_idx) or 1 thread per word (n, w_idx).
@@ -127,11 +113,6 @@ void quantize_pack_weights(uint3 tid : SV_DispatchThreadID, uniform QuantizePack
     }
     ampFlag[n * words_per_row + w_idx] = packed;
 }
-
-struct AmpCheckParams {
-    uint total_elements;
-    float inv_scale;
-};
 
 // Unscales gradient buffer qY in-place by `inv_scale` and sets ampFlag[0] = 1 if any element is NaN or Inf.
 [shader("compute")] [numthreads(256, 1, 1)]

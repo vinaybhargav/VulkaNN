@@ -44,18 +44,12 @@ IntrusivePtr<NativeTensor> NativeTensor::layernorm(IntrusivePtr<NativeTensor> ga
 
     if (device_id >= 0)
     {
-        struct
-        {
-            uint32_t num_rows;
-            uint32_t cols;
-            float eps;
-            uint32_t has_affine;
-        } pc{rows, cols, eps, (gamma_t != nullptr) ? 1u : 0u};
+        LayerNormParams pc{rows, cols, eps, (gamma_t != nullptr) ? 1u : 0u};
 
-        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : out->gpu_buf();
-        VulkanBuffer *b_beta = beta_t ? beta_t->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *b_gamma = opt_gpu_buf(gamma_t);
+        VulkanBuffer *b_beta = opt_gpu_buf(beta_t);
 
-        VulkanPipelineManager::instance().dispatch(device_id, "layernorm",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::layernorm,
                                                    {gpu_buf(), b_gamma, b_beta, out->gpu_buf()},
                                                    &pc, sizeof(pc), 1, rows, 1);
     }
@@ -142,15 +136,9 @@ NativeTensor::layernorm_backward(IntrusivePtr<NativeTensor> grad_out,
     {
         uint32_t flags =
             (gamma_t != nullptr ? 1u : 0u) | (need_dx ? 2u : 0u) | (need_dgamma ? 4u : 0u);
-        struct
-        {
-            uint32_t num_rows;
-            uint32_t cols;
-            float eps;
-            uint32_t has_affine;
-        } pc{rows, cols, eps, flags};
+        LayerNormParams pc{rows, cols, eps, flags};
 
-        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : gpu_buf();
+        VulkanBuffer *b_gamma = opt_gpu_buf(gamma_t);
         IntrusivePtr<NativeTensor> gy_xhat_2d = nullptr;
 
         if (need_dx)
@@ -166,10 +154,10 @@ NativeTensor::layernorm_backward(IntrusivePtr<NativeTensor> grad_out,
 
         if (need_dx || need_dgamma)
         {
-            VulkanBuffer *b_dx = dx ? dx->gpu_buf() : gpu_buf();
-            VulkanBuffer *b_aux = gy_xhat_2d ? gy_xhat_2d->gpu_buf() : gpu_buf();
+            VulkanBuffer *b_dx = opt_gpu_buf(dx);
+            VulkanBuffer *b_aux = opt_gpu_buf(gy_xhat_2d);
             VulkanPipelineManager::instance().dispatch(
-                device_id, "layernorm_backward_dx",
+                device_id, KernelId::layernorm_backward_dx,
                 {gpu_buf(), go_t->gpu_buf(), b_gamma, b_dx, b_aux}, &pc, sizeof(pc), 1, rows, 1);
         }
 
@@ -290,16 +278,10 @@ IntrusivePtr<NativeTensor> NativeTensor::rmsnorm(IntrusivePtr<NativeTensor> gamm
 
     if (device_id >= 0)
     {
-        struct
-        {
-            uint32_t num_rows;
-            uint32_t cols;
-            float eps;
-            uint32_t has_affine;
-        } pc{rows, cols, eps, (gamma_t != nullptr) ? 1u : 0u};
+        LayerNormParams pc{rows, cols, eps, (gamma_t != nullptr) ? 1u : 0u};
 
-        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : out->gpu_buf();
-        VulkanPipelineManager::instance().dispatch(device_id, "rmsnorm",
+        VulkanBuffer *b_gamma = opt_gpu_buf(gamma_t);
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::rmsnorm,
                                                    {gpu_buf(), b_gamma, b_gamma, out->gpu_buf()},
                                                    &pc, sizeof(pc), 1, rows, 1);
     }
@@ -376,15 +358,9 @@ NativeTensor::rmsnorm_backward(IntrusivePtr<NativeTensor> grad_out,
     {
         uint32_t flags =
             (gamma_t != nullptr ? 1u : 0u) | (need_dx ? 2u : 0u) | (need_dgamma ? 4u : 0u);
-        struct
-        {
-            uint32_t num_rows;
-            uint32_t cols;
-            float eps;
-            uint32_t has_affine;
-        } pc{rows, cols, eps, flags};
+        LayerNormParams pc{rows, cols, eps, flags};
 
-        VulkanBuffer *b_gamma = gamma_t ? gamma_t->gpu_buf() : gpu_buf();
+        VulkanBuffer *b_gamma = opt_gpu_buf(gamma_t);
         IntrusivePtr<NativeTensor> gy_xhat_2d = nullptr;
 
         if (need_dx)
@@ -400,10 +376,10 @@ NativeTensor::rmsnorm_backward(IntrusivePtr<NativeTensor> grad_out,
 
         if (need_dx || need_dgamma)
         {
-            VulkanBuffer *b_dx = dx ? dx->gpu_buf() : gpu_buf();
-            VulkanBuffer *b_aux = gy_xhat_2d ? gy_xhat_2d->gpu_buf() : gpu_buf();
+            VulkanBuffer *b_dx = opt_gpu_buf(dx);
+            VulkanBuffer *b_aux = opt_gpu_buf(gy_xhat_2d);
             VulkanPipelineManager::instance().dispatch(
-                device_id, "rmsnorm_backward_dx",
+                device_id, KernelId::rmsnorm_backward_dx,
                 {gpu_buf(), go_t->gpu_buf(), b_gamma, b_dx, b_aux}, &pc, sizeof(pc), 1, rows, 1);
         }
 
@@ -474,8 +450,7 @@ NativeTensor::batchnorm(IntrusivePtr<NativeTensor> running_mean,
     {
         throw std::runtime_error("batchnorm requires at least 2D input [N, C, ...]");
     }
-    auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
+    auto x_c = prepare_f32_dense(intrusive_from_this());
     const uint32_t N = static_cast<uint32_t>(x_c->shape[0]);
     const uint32_t C = static_cast<uint32_t>(x_c->shape[1]);
     uint32_t L = 1;
@@ -552,16 +527,11 @@ NativeTensor::batchnorm(IntrusivePtr<NativeTensor> running_mean,
         return {(dtype == ScalarType::Float32) ? y : y->cast(dtype), save_mean, save_invstd};
     }
 
-    struct
-    {
-        uint32_t N, C, L;
-        float eps, momentum;
-        uint32_t training, has_affine, _pad;
-    } pc{N, C, L, eps, momentum, training ? 1u : 0u, (g_t && b_t) ? 1u : 0u, 0u};
+    BatchNormParams pc{N, C, L, eps, momentum, training ? 1u : 0u, (g_t && b_t) ? 1u : 0u, 0u};
 
     if (training)
     {
-        VulkanPipelineManager::instance().dispatch(device_id, "batchnorm_stats",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::batchnorm_stats,
                                                    {x_c->gpu_buf(), x_c->gpu_buf(), x_c->gpu_buf(),
                                                     x_c->gpu_buf(), save_mean->gpu_buf(),
                                                     save_invstd->gpu_buf()},
@@ -597,10 +567,10 @@ NativeTensor::batchnorm(IntrusivePtr<NativeTensor> running_mean,
             save_invstd->fill_(1.0f);
     }
 
-    auto gam_buf = g_t ? g_t->gpu_buf() : save_mean->gpu_buf();
-    auto bet_buf = b_t ? b_t->gpu_buf() : save_mean->gpu_buf();
+    auto gam_buf = opt_gpu_buf(g_t);
+    auto bet_buf = opt_gpu_buf(b_t);
     uint32_t gx = (static_cast<uint32_t>(y->numel) + 255u) / 256u;
-    VulkanPipelineManager::instance().dispatch(device_id, "batchnorm_forward",
+    VulkanPipelineManager::instance().dispatch(device_id, KernelId::batchnorm_forward,
                                                {x_c->gpu_buf(), save_mean->gpu_buf(),
                                                 save_invstd->gpu_buf(), gam_buf, bet_buf,
                                                 y->gpu_buf()},
@@ -616,11 +586,8 @@ NativeTensor::batchnorm_backward(IntrusivePtr<NativeTensor> grad_out,
                                  IntrusivePtr<NativeTensor> gamma, float eps, bool need_dx,
                                  bool need_dgamma, bool need_dbeta)
 {
-    auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
-    auto g_c = (grad_out->dtype == ScalarType::Float32)
-                   ? grad_out->force_contiguous()
-                   : grad_out->cast(ScalarType::Float32)->force_contiguous();
+    auto x_c = prepare_f32_dense(intrusive_from_this());
+    auto g_c = prepare_f32_dense(grad_out);
     const uint32_t N = static_cast<uint32_t>(x_c->shape[0]);
     const uint32_t C = static_cast<uint32_t>(x_c->shape[1]);
     uint32_t L = 1;
@@ -688,12 +655,7 @@ NativeTensor::batchnorm_backward(IntrusivePtr<NativeTensor> grad_out,
         return {dx, dgamma, dbeta};
     }
 
-    struct
-    {
-        uint32_t N, C, L;
-        float eps, momentum;
-        uint32_t training, has_affine, _pad;
-    } pc{N, C, L, eps, 0.1f, 1u, gamma ? 1u : 0u, 0u};
+    BatchNormParams pc{N, C, L, eps, 0.1f, 1u, gamma ? 1u : 0u, 0u};
 
     auto sum_dy = dbeta ? dbeta
                         : make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)}, device_id,
@@ -702,7 +664,7 @@ NativeTensor::batchnorm_backward(IntrusivePtr<NativeTensor> grad_out,
                               : make_intrusive<NativeTensor>(ShapeVec{static_cast<int64_t>(C)},
                                                              device_id, ScalarType::Float32);
 
-    VulkanPipelineManager::instance().dispatch(device_id, "batchnorm_backward_reduce",
+    VulkanPipelineManager::instance().dispatch(device_id, KernelId::batchnorm_backward_reduce,
                                                {g_c->gpu_buf(), x_c->gpu_buf(),
                                                 save_mean->gpu_buf(), save_invstd->gpu_buf(),
                                                 sum_dy->gpu_buf(), sum_dy_xhat->gpu_buf()},
@@ -712,9 +674,9 @@ NativeTensor::batchnorm_backward(IntrusivePtr<NativeTensor> grad_out,
     {
         auto stats_packed = cat_dim0({save_mean, save_invstd, sum_dy, sum_dy_xhat}, device_id);
         auto gam_c = gamma ? gamma->force_contiguous() : nullptr;
-        VulkanBuffer *gam_buf = gam_c ? gam_c->gpu_buf() : save_mean->gpu_buf();
+        VulkanBuffer *gam_buf = opt_gpu_buf(gam_c);
         uint32_t gx = (static_cast<uint32_t>(dx->numel) + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(device_id, "batchnorm_backward_dx",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::batchnorm_backward_dx,
                                                    {g_c->gpu_buf(), x_c->gpu_buf(),
                                                     stats_packed->gpu_buf(), gam_buf, dx->gpu_buf(),
                                                     dx->gpu_buf()},
@@ -728,8 +690,7 @@ std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
 NativeTensor::groupnorm(uint32_t num_groups, IntrusivePtr<NativeTensor> gamma,
                         IntrusivePtr<NativeTensor> beta, float eps)
 {
-    auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
+    auto x_c = prepare_f32_dense(intrusive_from_this());
     const uint32_t N = static_cast<uint32_t>(x_c->shape[0]);
     const uint32_t C = static_cast<uint32_t>(x_c->shape[1]);
     if (C % num_groups != 0)
@@ -786,19 +747,14 @@ NativeTensor::groupnorm(uint32_t num_groups, IntrusivePtr<NativeTensor> gamma,
         return {(dtype == ScalarType::Float32) ? y : y->cast(dtype), mean_invstd};
     }
 
-    struct
-    {
-        uint32_t N, C, G, L;
-        float eps;
-        uint32_t has_affine;
-    } pc{N, C, num_groups, L, eps, (gamma && beta) ? 1u : 0u};
+    GroupNormParams pc{N, C, num_groups, L, eps, (gamma && beta) ? 1u : 0u};
 
     auto gam_c = gamma ? gamma->force_contiguous() : nullptr;
     auto bet_c = beta ? beta->force_contiguous() : nullptr;
-    VulkanBuffer *gam_buf = gam_c ? gam_c->gpu_buf() : y->gpu_buf();
-    VulkanBuffer *bet_buf = bet_c ? bet_c->gpu_buf() : y->gpu_buf();
+    VulkanBuffer *gam_buf = opt_gpu_buf(gam_c);
+    VulkanBuffer *bet_buf = opt_gpu_buf(bet_c);
     VulkanPipelineManager::instance().dispatch(
-        device_id, "groupnorm_forward",
+        device_id, KernelId::groupnorm_forward,
         {x_c->gpu_buf(), gam_buf, bet_buf, gam_buf, y->gpu_buf(), mean_invstd->gpu_buf()}, &pc,
         sizeof(pc), N * num_groups);
 
@@ -811,11 +767,8 @@ NativeTensor::groupnorm_backward(IntrusivePtr<NativeTensor> grad_out,
                                  IntrusivePtr<NativeTensor> gamma, bool need_dx, bool need_dgamma,
                                  bool need_dbeta)
 {
-    auto x_c = (dtype == ScalarType::Float32) ? force_contiguous()
-                                              : cast(ScalarType::Float32)->force_contiguous();
-    auto g_c = (grad_out->dtype == ScalarType::Float32)
-                   ? grad_out->force_contiguous()
-                   : grad_out->cast(ScalarType::Float32)->force_contiguous();
+    auto x_c = prepare_f32_dense(intrusive_from_this());
+    auto g_c = prepare_f32_dense(grad_out);
     const uint32_t N = static_cast<uint32_t>(x_c->shape[0]);
     const uint32_t C = static_cast<uint32_t>(x_c->shape[1]);
     uint32_t L = 1;
@@ -890,18 +843,13 @@ NativeTensor::groupnorm_backward(IntrusivePtr<NativeTensor> grad_out,
         return {dx, dgamma, dbeta};
     }
 
-    struct
-    {
-        uint32_t N, C, G, L;
-        float eps;
-        uint32_t has_affine;
-    } pc{N, C, num_groups, L, 1e-5f, gamma ? 1u : 0u};
+    GroupNormParams pc{N, C, num_groups, L, 1e-5f, gamma ? 1u : 0u};
 
     if (need_dx)
     {
         auto gam_c = gamma ? gamma->force_contiguous() : nullptr;
-        VulkanBuffer *gam_buf = gam_c ? gam_c->gpu_buf() : x_c->gpu_buf();
-        VulkanPipelineManager::instance().dispatch(device_id, "groupnorm_backward_dx",
+        VulkanBuffer *gam_buf = opt_gpu_buf(gam_c);
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::groupnorm_backward_dx,
                                                    {g_c->gpu_buf(), x_c->gpu_buf(), gam_buf,
                                                     mean_invstd->gpu_buf(), dx->gpu_buf(),
                                                     dx->gpu_buf()},
@@ -910,13 +858,13 @@ NativeTensor::groupnorm_backward(IntrusivePtr<NativeTensor> grad_out,
 
     if (need_dgamma || need_dbeta)
     {
-        auto dg_buf = dgamma ? dgamma->gpu_buf() : g_c->gpu_buf();
-        auto db_buf = dbeta ? dbeta->gpu_buf() : g_c->gpu_buf();
-        VulkanPipelineManager::instance().dispatch(device_id, "groupnorm_backward_gamma_beta",
-                                                   {g_c->gpu_buf(), x_c->gpu_buf(),
-                                                    mean_invstd->gpu_buf(), x_c->gpu_buf(), dg_buf,
-                                                    db_buf},
-                                                   &pc, sizeof(pc), C);
+        auto dg_buf = opt_gpu_buf(dgamma);
+        auto db_buf = opt_gpu_buf(dbeta);
+        VulkanPipelineManager::instance().dispatch(
+            device_id, KernelId::groupnorm_backward_gamma_beta,
+            {g_c->gpu_buf(), x_c->gpu_buf(), mean_invstd->gpu_buf(), x_c->gpu_buf(), dg_buf,
+             db_buf},
+            &pc, sizeof(pc), C);
     }
 
     return {dx, dgamma, dbeta};

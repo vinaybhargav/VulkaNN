@@ -22,15 +22,11 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
 
         if (device_id >= 0)
         {
-            struct
-            {
-                uint32_t num_rows;
-                uint32_t cols;
-                uint32_t op_type;
-            } pc{1, static_cast<uint32_t>(numel), 0};
+            ReductionParams pc{1, static_cast<uint32_t>(numel), 0};
 
-            VulkanPipelineManager::instance().dispatch(
-                device_id, "reduction", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, 1, 1);
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction,
+                                                       {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
+                                                       1, 1, 1);
         }
         else
         {
@@ -69,15 +65,11 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
         uint32_t cols = static_cast<uint32_t>(shape.back());
         uint32_t rows = static_cast<uint32_t>(numel / cols);
 
-        struct
-        {
-            uint32_t num_rows;
-            uint32_t cols;
-            uint32_t op_type;
-        } pc{rows, cols, 0};
+        ReductionParams pc{rows, cols, 0};
 
-        VulkanPipelineManager::instance().dispatch(
-            device_id, "reduction", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, rows, 1);
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction,
+                                                   {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1,
+                                                   rows, 1);
         return out;
     }
 
@@ -92,23 +84,18 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
             inner *= static_cast<uint32_t>(shape[i]);
         }
 
-        struct
-        {
-            uint32_t outer;
-            uint32_t dim_size;
-            uint32_t inner;
-            uint32_t op_type;
-        } pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]), inner, 0u};
+        GenericReductionParams pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]),
+                                  inner, 0u};
 
         if (inner >= 16u && outer <= 65535u)
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_strided",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_strided,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        (inner + 31u) / 32u, outer);
         }
         else
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_generic",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_generic,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        outer * inner);
         }
@@ -175,15 +162,11 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
         auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
         if (device_id >= 0)
         {
-            struct
-            {
-                uint32_t num_rows;
-                uint32_t cols;
-                uint32_t op_type;
-            } pc{1, static_cast<uint32_t>(numel), 1};
+            ReductionParams pc{1, static_cast<uint32_t>(numel), 1};
 
-            VulkanPipelineManager::instance().dispatch(
-                device_id, "reduction", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, 1, 1);
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction,
+                                                       {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
+                                                       1, 1, 1);
         }
         else
         {
@@ -228,23 +211,18 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
 
         auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
-        struct
-        {
-            uint32_t outer;
-            uint32_t dim_size;
-            uint32_t inner;
-            uint32_t op_type;
-        } pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]), inner, 1u};
+        GenericReductionParams pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]),
+                                  inner, 1u};
 
         if (inner >= 16u && outer <= 65535u)
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_strided",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_strided,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        (inner + 31u) / 32u, outer);
         }
         else
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_generic",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_generic,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        outer * inner);
         }
@@ -346,22 +324,12 @@ IntrusivePtr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keepdim
     auto idx_i32 = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Int32);
     if (total_slices > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices, dim_sz,
-             inner,        is_min ? 1u : 0u,
-             1u,           static_cast<uint32_t>(x_f->storage_offset),
-             1u,           0u};
+        ScanSortParams pc{total_slices, dim_sz,
+                          inner,        is_min ? 1u : 0u,
+                          1u,           static_cast<uint32_t>(x_f->storage_offset),
+                          1u,           0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "argmax_argmin_kernel",
+            device_id, KernelId::argmax_argmin_kernel,
             {x_f->gpu_buf(), idx_i32->gpu_buf(), idx_i32->gpu_buf()}, &pc, sizeof(pc),
             total_slices);
     }
@@ -447,21 +415,12 @@ IntrusivePtr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, bool k
     auto out_f = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (total_slices > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices, dim_sz, inner, mode, 1u, static_cast<uint32_t>(x_f->storage_offset),
-             1u,           0u};
+        ScanSortParams pc{total_slices, dim_sz, inner,
+                          mode,         1u,     static_cast<uint32_t>(x_f->storage_offset),
+                          1u,           0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "prod_all_any_kernel", {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()},
-            &pc, sizeof(pc), total_slices);
+            device_id, KernelId::prod_all_any_kernel,
+            {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), total_slices);
     }
     return (target_dt == ScalarType::Float32) ? out_f : out_f->cast(target_dt);
 }

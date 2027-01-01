@@ -1,9 +1,4 @@
-struct BinaryVec4Params {
-    uint num_vec4;
-    uint op_type;    // 0: Add, 1: Sub, 2: Mul, 3: Div, 4: Pow, 5: Max, 6: Min, 7: GT, 8: LT, 9: EQ
-    float scalar_b;
-    uint is_b_scalar;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] BinaryVec4Params pc;
 

@@ -43,21 +43,12 @@ IntrusivePtr<NativeTensor> NativeTensor::scan_op(int64_t dim, uint32_t mode) con
     auto out_f = make_intrusive<NativeTensor>(cont->shape, device_id, ScalarType::Float32);
     if (total_slices > 0 && dim_sz > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices, dim_sz, inner, mode, dim_sz, static_cast<uint32_t>(x_f->storage_offset),
-             1u,           0u};
+        ScanSortParams pc{total_slices, dim_sz, inner,
+                          mode,         dim_sz, static_cast<uint32_t>(x_f->storage_offset),
+                          1u,           0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "scan_kernel", {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()}, &pc,
-            sizeof(pc), total_slices);
+            device_id, KernelId::scan_kernel, {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()},
+            &pc, sizeof(pc), total_slices);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
@@ -131,27 +122,17 @@ NativeTensor::sort_topk(int64_t dim, int64_t k, bool descending) const
     auto out_i32 = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Int32);
     if (total_slices > 0 && out_k > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices,
-             static_cast<uint32_t>(dim_sz),
-             inner,
-             descending ? 1u : 0u,
-             static_cast<uint32_t>(out_k),
-             static_cast<uint32_t>(x_f->storage_offset),
-             pow2,
-             0u};
+        ScanSortParams pc{total_slices,
+                          static_cast<uint32_t>(dim_sz),
+                          inner,
+                          descending ? 1u : 0u,
+                          static_cast<uint32_t>(out_k),
+                          static_cast<uint32_t>(x_f->storage_offset),
+                          pow2,
+                          0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "sort_topk_kernel", {x_f->gpu_buf(), out_vf->gpu_buf(), out_i32->gpu_buf()},
-            &pc, sizeof(pc), total_slices);
+            device_id, KernelId::sort_topk_kernel,
+            {x_f->gpu_buf(), out_vf->gpu_buf(), out_i32->gpu_buf()}, &pc, sizeof(pc), total_slices);
     }
     auto out_v = (dtype == ScalarType::Float32) ? out_vf : out_vf->cast(dtype);
     auto out_i = out_i32->cast(ScalarType::Int64);

@@ -2,12 +2,7 @@
 // Uses Slang's native `bwd_diff(...)` to derive exact backward SPIR-V kernels
 // from single `[Differentiable]` forward functions.
 
-struct AutodiffParams {
-    uint total_elements;
-    uint op_type; // Unary: 0=Mish, 1=HardSwish, 2=LeakyReLU, 3=ELU | Binary: 0=SmoothL1Loss
-    float param;  // negative_slope / alpha / beta
-    uint _pad;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] AutodiffParams pc;
 

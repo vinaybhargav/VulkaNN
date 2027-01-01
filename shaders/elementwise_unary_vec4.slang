@@ -1,9 +1,4 @@
-struct UnaryParams {
-    uint num_vec4;
-    uint op_type;
-    float param1;
-    float param2;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] UnaryParams pc;
 

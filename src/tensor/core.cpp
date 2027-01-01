@@ -154,15 +154,7 @@ IntrusivePtr<NativeTensor> NativeTensor::strided_copy(const ShapeVec &out_shape,
     if (device_id >= 0 && out_shape.size() <= 6 && all_strides_non_negative(src_strides))
     {
         uint32_t ndim = static_cast<uint32_t>(out_shape.size());
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t src_offset;
-            uint32_t elem_bytes;
-            uint32_t shape[6];
-            uint32_t src_stride[6];
-        } pc{};
+        CopyStridedParams pc{};
         pc.total_elements = static_cast<uint32_t>(out->numel);
         pc.ndim = ndim;
         pc.src_offset = static_cast<uint32_t>(storage_offset);
@@ -175,8 +167,9 @@ IntrusivePtr<NativeTensor> NativeTensor::strided_copy(const ShapeVec &out_shape,
 
         uint32_t words = packed_word_count(out->numel, elem_sz);
         uint32_t groups = (words + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(
-            device_id, "copy_strided", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), groups);
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::copy_strided,
+                                                   {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
+                                                   groups);
         return out;
     }
 
@@ -265,16 +258,7 @@ IntrusivePtr<NativeTensor> NativeTensor::cast(ScalarType target_dtype) const
             flat_contig = true;
         }
 
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t src_dtype;
-            uint32_t dst_dtype;
-            uint32_t src_offset;
-            uint32_t ndim;
-            uint32_t shape[6];
-            uint32_t src_stride[6];
-        } pc{};
+        CastParams pc{};
         pc.total_elements = static_cast<uint32_t>(numel);
         pc.src_dtype = static_cast<uint32_t>(src_t->dtype);
         pc.dst_dtype = static_cast<uint32_t>(target_dtype);
@@ -298,8 +282,9 @@ IntrusivePtr<NativeTensor> NativeTensor::cast(ScalarType target_dtype) const
 
         uint32_t words = packed_word_count(numel, element_size(target_dtype));
         uint32_t groups = (words + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(
-            device_id, "cast_dtype", {src_t->gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), groups);
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::cast_dtype,
+                                                   {src_t->gpu_buf(), out->gpu_buf()}, &pc,
+                                                   sizeof(pc), groups);
         return out;
     }
 
@@ -590,32 +575,20 @@ void NativeTensor::fill_(float val)
         uint32_t num_vec4 = static_cast<uint32_t>(word_count / 4);
         if (num_vec4 > 0)
         {
-            struct
-            {
-                uint32_t num_vec4;
-                uint32_t op_type;
-                float param1;
-                float param2;
-            } pc{num_vec4, 15u, 0.0f, val};
+            UnaryParams pc{num_vec4, 15u, 0.0f, val};
 
             uint32_t groups = (num_vec4 + 255) / 256;
-            VulkanPipelineManager::instance().dispatch(device_id, "elementwise_unary_vec4",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::elementwise_unary_vec4,
                                                        {buf, buf}, &pc, sizeof(pc), groups);
         }
         uint32_t tail = static_cast<uint32_t>(word_count % 4);
         if (tail > 0 || num_vec4 == 0)
         {
-            struct
-            {
-                uint32_t total_elements;
-                uint32_t op_type;
-                float param1;
-                float param2;
-            } pc{static_cast<uint32_t>(word_count), 15u, 0.0f, val};
+            UnaryScalarParams pc{static_cast<uint32_t>(word_count), 15u, 0.0f, val};
 
             uint32_t groups = (static_cast<uint32_t>(word_count) + 255) / 256;
-            VulkanPipelineManager::instance().dispatch(device_id, "elementwise_unary_scalar",
-                                                       {buf, buf}, &pc, sizeof(pc), groups);
+            VulkanPipelineManager::instance().dispatch(
+                device_id, KernelId::elementwise_unary_scalar, {buf, buf}, &pc, sizeof(pc), groups);
         }
         return;
     }

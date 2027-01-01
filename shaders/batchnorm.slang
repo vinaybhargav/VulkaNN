@@ -1,16 +1,7 @@
 // Fused BatchNorm1d/2d Forward & Backward Kernels.
 // Operates on [N, C, L] (with L = H * W for 2D or L = 1 for 1D).
 
-struct BatchNormParams {
-    uint N;
-    uint C;
-    uint L;
-    float eps;
-    float momentum;
-    uint training;
-    uint has_affine;
-    uint _pad;
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> bnIn0;
 [[vk::binding(1, 0)]] StructuredBuffer<float> bnIn1;

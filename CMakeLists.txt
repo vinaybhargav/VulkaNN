@@ -35,6 +35,7 @@ endif()
 # Vulkan Headers and Library
 include_directories(SYSTEM third_party/vulkan-headers/include)
 include_directories(src)
+include_directories(shaders)
 
 find_library(VULKAN_LIB vulkan PATHS /usr/lib /usr/local/lib)
 if (NOT VULKAN_LIB)
@@ -191,7 +192,7 @@ foreach(kernel ${SLANG_KERNELS})
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${SHADER_OUTPUT_DIR}"
         COMMAND "${SLANGC}" "${src}" -target spirv -profile spirv_1_5
                 -Wno-41012 -Wno-41017 -entry "${entry}" -O3 -o "${spv}"
-        DEPENDS "${src}"
+        DEPENDS "${src}" "${SHADER_SOURCE_DIR}/kernel_params.h"
         COMMENT "Compiling Slang kernel ${slang_file}.slang:${entry}"
         VERBATIM)
     list(APPEND SPV_OUTPUTS "${spv}")

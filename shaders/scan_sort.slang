@@ -1,16 +1,7 @@
 // Extended Reductions, Prefix Scans (Blelloch), and Bitonic Sort / Top-K Kernels.
 // All kernels operate over flattened [outer_size, dim_size, inner_size] views.
 
-struct ScanSortParams {
-    uint total_slices;   // outer_size * inner_size
-    uint dim_size;
-    uint inner_size;
-    uint mode;           // kernel-specific mode
-    uint out_k;          // for topk (k), or dim_size for sort
-    uint src_offset;
-    uint pad_pow2;       // next power of 2 >= dim_size (for bitonic sort)
-    uint _pad;
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> ssIn;
 [[vk::binding(1, 0)]] RWStructuredBuffer<float> ssOutVal;

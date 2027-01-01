@@ -72,18 +72,7 @@ IntrusivePtr<NativeTensor> NativeTensor::where_op(const IntrusivePtr<NativeTenso
     auto out_f = make_intrusive<NativeTensor>(out_shape, dev, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t offsetC;
-            uint32_t offsetA;
-            uint32_t offsetB;
-            uint32_t shape[6];
-            uint32_t strideC[6];
-            uint32_t strideA[6];
-            uint32_t strideB[6];
-        } pc{};
+        WhereParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.offsetC = static_cast<uint32_t>(cond_f->storage_offset);
@@ -98,7 +87,7 @@ IntrusivePtr<NativeTensor> NativeTensor::where_op(const IntrusivePtr<NativeTenso
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            dev, "where_kernel",
+            dev, KernelId::where_kernel,
             {cond_f->gpu_buf(), a_f->gpu_buf(), b_f->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc),
             groups);
     }
@@ -160,17 +149,7 @@ IntrusivePtr<NativeTensor> NativeTensor::masked_fill(const IntrusivePtr<NativeTe
     auto out_f = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            float fill_value;
-            uint32_t offsetX;
-            uint32_t offsetM;
-            uint32_t shape[6];
-            uint32_t strideX[6];
-            uint32_t strideM[6];
-        } pc{};
+        MaskedFillParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.fill_value = value;
@@ -184,8 +163,8 @@ IntrusivePtr<NativeTensor> NativeTensor::masked_fill(const IntrusivePtr<NativeTe
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "masked_fill_kernel", {x_f->gpu_buf(), m_f->gpu_buf(), out_f->gpu_buf()},
-            &pc, sizeof(pc), groups);
+            device_id, KernelId::masked_fill_kernel,
+            {x_f->gpu_buf(), m_f->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
@@ -252,21 +231,7 @@ IntrusivePtr<NativeTensor> NativeTensor::gather(int64_t dim,
     auto out_f = make_intrusive<NativeTensor>(index->shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -283,8 +248,8 @@ IntrusivePtr<NativeTensor> NativeTensor::gather(int64_t dim,
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "gather_kernel", {src_f->gpu_buf(), idx_i32->gpu_buf(), out_f->gpu_buf()},
-            &pc, sizeof(pc), groups);
+            device_id, KernelId::gather_kernel,
+            {src_f->gpu_buf(), idx_i32->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
@@ -369,21 +334,7 @@ IntrusivePtr<NativeTensor> NativeTensor::scatter(int64_t dim,
 
     if (idx_i32->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(idx_i32->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -475,21 +426,7 @@ IntrusivePtr<NativeTensor> NativeTensor::index_select(int64_t dim,
     auto out_f = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -505,7 +442,7 @@ IntrusivePtr<NativeTensor> NativeTensor::index_select(int64_t dim,
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "index_select_kernel",
+            device_id, KernelId::index_select_kernel,
             {src_f->gpu_buf(), idx_i32->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
@@ -585,21 +522,7 @@ void NativeTensor::index_add_(int64_t dim, const IntrusivePtr<NativeTensor> &ind
     auto src_f = (src->dtype == ScalarType::Float32) ? src : src->cast(ScalarType::Float32);
     if (src_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(src_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -617,8 +540,8 @@ void NativeTensor::index_add_(int64_t dim, const IntrusivePtr<NativeTensor> &ind
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "index_add_kernel", {src_f->gpu_buf(), idx_i32->gpu_buf(), gpu_buf()}, &pc,
-            sizeof(pc), groups);
+            device_id, KernelId::index_add_kernel,
+            {src_f->gpu_buf(), idx_i32->gpu_buf(), gpu_buf()}, &pc, sizeof(pc), groups);
     }
 }
 

@@ -31,7 +31,8 @@ def _dev_id(dev: str) -> int:
 
 
 def test_version_and_nanobind_binary_footprint():
-    assert torch.__version__ == "0.2.1"
+    ver_parts = tuple(int(p) for p in torch.__version__.split(".")[:3])
+    assert ver_parts >= (0, 2, 1)
     so_path = _backend.__file__
     assert so_path is not None and os.path.exists(so_path)
     # pybind11 v0.1.0 binary was ~1.15 MiB; nanobind stripped module should be compact.

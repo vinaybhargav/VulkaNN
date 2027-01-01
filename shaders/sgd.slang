@@ -1,15 +1,6 @@
 // Fused in-place SGD optimizer step (with weight decay, momentum, dampening, Nesterov).
 
-struct SgdParams {
-    uint numel;
-    uint groups_x;
-    float lr;
-    float momentum;
-    float dampening;
-    float weight_decay;
-    uint nesterov;
-    uint first_step;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] SgdParams pc;
 

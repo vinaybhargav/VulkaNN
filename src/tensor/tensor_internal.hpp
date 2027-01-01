@@ -1,5 +1,6 @@
 #pragma once
 
+#include "kernel_params.h"
 #include "tensor.hpp"
 #include <algorithm>
 #include <array>
@@ -389,6 +390,26 @@ inline IntrusivePtr<NativeTensor> ensure_int32_for_index(const IntrusivePtr<Nati
     if (cont->dtype == ScalarType::Int32)
         return cont;
     return cont->cast(ScalarType::Int32);
+}
+
+inline IntrusivePtr<NativeTensor> prepare_f32_dense(const IntrusivePtr<NativeTensor> &t)
+{
+    if (t->dtype == ScalarType::Float32)
+    {
+        return t->force_contiguous();
+    }
+    // cast() emits a fresh dense zero-offset Float32 tensor in one strided pass.
+    return t->cast(ScalarType::Float32);
+}
+
+inline IntrusivePtr<NativeTensor> prepare_f32_dense_opt(const IntrusivePtr<NativeTensor> &t)
+{
+    return t ? prepare_f32_dense(t) : nullptr;
+}
+
+inline VulkanBuffer *opt_gpu_buf(const IntrusivePtr<NativeTensor> &t) noexcept
+{
+    return t ? t->gpu_buf() : nullptr;
 }
 
 } // namespace vulkann

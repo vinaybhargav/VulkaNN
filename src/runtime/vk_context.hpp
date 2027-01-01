@@ -1,6 +1,9 @@
 #pragma once
 
 #include "core/intrusive_ptr.hpp"
+#include "vk_debug.hpp"
+#include "vk_pipeline.hpp"
+#include <array>
 #include <atomic>
 #include <functional>
 #include <iostream>
@@ -103,7 +106,18 @@ class VulkanDeviceContext
     bool has_cooperative_matrix = false;
     bool has_push_descriptor = false;
     PFN_vkCmdPushDescriptorSetKHR cmd_push_descriptor_set = nullptr;
+    bool has_device_fault = false;
+    PFN_vkGetDeviceFaultInfoEXT get_device_fault_info = nullptr;
     std::vector<CooperativeMatrixConfig> cooperative_matrix_configs;
+
+    // Per-device lock-free pipeline table, cache, dummy zero buffer, and crash breadcrumbs
+    std::array<OncePipelineSlot, kNumKernels> pipelines{};
+    std::mutex pipeline_cache_mutex;
+    VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
+    bool pipeline_cache_dirty = false;
+    VkBuffer dummy_buffer = VK_NULL_HANDLE;
+    VkDeviceMemory dummy_memory = VK_NULL_HANDLE;
+    BreadcrumbRing breadcrumbs;
 
     VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev);
     ~VulkanDeviceContext();
@@ -223,6 +237,9 @@ class VulkanDeviceContext
         synchronize();
     }
 
+    std::vector<BreadcrumbEntry> recent_breadcrumbs() const;
+    std::string format_device_lost_diagnostics(VkResult err) const;
+
     uint64_t submitted_batches() const
     {
         return batches_submitted.load();
@@ -284,6 +301,22 @@ class VulkanManager
     ~VulkanManager();
 
   public:
+    template <typename Fn> void for_each_active_device(Fn &&fn)
+    {
+        std::vector<std::shared_ptr<VulkanDeviceContext>> devices;
+        {
+            std::lock_guard<std::mutex> lock(manager_mutex);
+            devices = active_devices;
+        }
+        for (auto &dev : devices)
+        {
+            if (dev)
+            {
+                fn(*dev);
+            }
+        }
+    }
+
     static VulkanManager &instance_ref();
 
     VkInstance get_instance() const

@@ -1,15 +1,4 @@
-struct BinaryBroadcastParams {
-    uint total_elements;
-    uint op_type;    // 0: Add, 1: Sub, 2: Mul, 3: Div, 4: Pow, 5: Max, 6: Min, 7: GT, 8: LT, 9: EQ, ...
-    uint ndim;
-    uint is_b_scalar;
-    float scalar_b;
-    uint offsetA;
-    uint offsetB;
-    uint shape[6];
-    uint strideA[6];
-    uint strideB[6];
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] BinaryBroadcastParams pc;
 

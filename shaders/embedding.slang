@@ -1,9 +1,4 @@
-struct EmbeddingParams {
-    uint num_indices;
-    uint embedding_dim;
-    uint num_embeddings;
-    int padding_idx;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] EmbeddingParams pc;
 

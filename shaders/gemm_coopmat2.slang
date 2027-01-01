@@ -2,27 +2,9 @@
 // Lets the NVIDIA driver stage 64x64x32 tiles through shared memory and async
 // pipelines automatically without manual shared-memory boilerplate.
 
-using namespace linalg;
+#include "kernel_params.h"
 
-struct GemmParams {
-    uint M;
-    uint N;
-    uint K;
-    uint batch_count;
-    uint strideA_b;
-    uint strideA_m;
-    uint strideA_k;
-    uint strideB_b;
-    uint strideB_k;
-    uint strideB_n;
-    uint strideC_b;
-    uint strideC_m;
-    uint strideC_n;
-    uint has_bias;
-    uint offsetA;
-    uint offsetB;
-    uint offsetC;
-};
+using namespace linalg;
 
 [[vk::push_constant]] GemmParams pc;
 

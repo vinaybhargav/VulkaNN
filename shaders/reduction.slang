@@ -1,8 +1,4 @@
-struct ReductionParams {
-    uint num_rows;
-    uint cols;
-    uint op_type; // 0: Sum, 1: Max, 2: Min
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] ReductionParams pc;
 

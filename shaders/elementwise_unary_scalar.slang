@@ -1,9 +1,4 @@
-struct UnaryScalarParams {
-    uint total_elements;
-    uint op_type;
-    float param1;
-    float param2;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] UnaryScalarParams pc;
 

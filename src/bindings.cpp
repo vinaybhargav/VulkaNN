@@ -1,6 +1,7 @@
 #include "core/intrusive_ptr.hpp"
 #include "core/small_vec.hpp"
 #include "runtime/vk_context.hpp"
+#include "runtime/vk_debug.hpp"
 #include "runtime/vk_graph.hpp"
 #include "runtime/vk_memory.hpp"
 #include "runtime/vk_pipeline.hpp"
@@ -464,6 +465,56 @@ NB_MODULE(_vulkann_backend, m)
           []() { return VulkanMemoryManager::instance().live_allocation_count(); });
 
     m.def("native_tensor_heap_allocations", []() { return NativeTensor::heap_alloc_count(); });
+
+    // Debug runtime hooks (crash breadcrumbs + blocking-sync detector)
+    m.def("set_crash_breadcrumbs",
+          [](bool enabled) { DebugRuntime::instance().set_crash_breadcrumbs(enabled); });
+    m.def("crash_breadcrumbs_enabled",
+          []() { return DebugRuntime::instance().crash_breadcrumbs_enabled(); });
+    m.def("set_next_call_site",
+          [](const std::string &site) { DebugRuntime::instance().set_next_call_site(site); });
+    m.def(
+        "recent_breadcrumbs",
+        [](uint32_t device_id)
+        {
+            auto dev = VulkanManager::instance_ref().get_device(device_id);
+            auto entries = dev->recent_breadcrumbs();
+            nb::list out;
+            for (const auto &e : entries)
+            {
+                nb::dict d;
+                d["seq_id"] = e.seq_id;
+                d["kernel"] = std::string(kernel_name(static_cast<KernelId>(e.kernel_id)));
+                d["grid"] = nb::make_tuple(e.group_x, e.group_y, e.group_z);
+                d["completed"] = e.completed;
+                d["call_site"] = e.call_site;
+                out.append(d);
+            }
+            return out;
+        },
+        nb::arg("device_id") = 0);
+    m.def("push_sync_warn", [](uint8_t mode)
+          { DebugRuntime::instance().push_sync_warn(static_cast<SyncWarnMode>(mode)); });
+    m.def("pop_sync_warn", []() { DebugRuntime::instance().pop_sync_warn(); });
+    m.def("sync_event_count", []() { return DebugRuntime::instance().sync_event_count(); });
+    m.def(
+        "set_sync_callback",
+        [](nb::object cb)
+        {
+            if (cb.is_none())
+            {
+                DebugRuntime::instance().set_sync_callback(nullptr);
+                return;
+            }
+            auto shared_cb = std::make_shared<nb::object>(std::move(cb));
+            DebugRuntime::instance().set_sync_callback(
+                [shared_cb](uint32_t dev_id, const char *reason)
+                {
+                    nb::gil_scoped_acquire gil;
+                    (*shared_cb)(dev_id, reason);
+                });
+        },
+        nb::arg("cb").none());
 
     // NativeTensor Bindings (IntrusivePtr + SmallVec<int64_t, 6> + pooled wrapper slots)
     nb::class_<NativeTensor>(m, "NativeTensor", nb::is_final(), nb::pooled(256))

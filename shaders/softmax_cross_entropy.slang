@@ -8,14 +8,7 @@
 // `gradOut` (either scalar [1] or per-row [rows]) are fused directly into the
 // write so no separate broadcast multiply or expand kernel is needed.
 
-struct CrossEntropyParams {
-    uint rows;
-    uint cols;
-    uint mode;
-    uint has_grad_buf;
-    uint g_is_scalar;
-    float scale;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] CrossEntropyParams pc;
 

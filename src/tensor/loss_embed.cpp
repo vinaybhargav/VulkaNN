@@ -37,15 +37,10 @@ IntrusivePtr<NativeTensor> NativeTensor::softmax(int64_t dim, bool is_log)
         uint32_t cols = static_cast<uint32_t>(shape.back());
         uint32_t rows = static_cast<uint32_t>(numel / cols);
 
-        struct
-        {
-            uint32_t num_rows;
-            uint32_t cols;
-            uint32_t is_log_softmax;
-        } pc{rows, cols, is_log ? 1u : 0u};
+        SoftmaxParams pc{rows, cols, is_log ? 1u : 0u};
 
         VulkanPipelineManager::instance().dispatch(
-            device_id, "softmax", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, rows, 1);
+            device_id, KernelId::softmax, {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, rows, 1);
         return out;
     }
 
@@ -142,7 +137,7 @@ NativeTensor::cross_entropy_per_row(const IntrusivePtr<NativeTensor> &targets) c
         } pc{rows, cols, 0u, 0u, 0u, 1.0f};
 
         VulkanPipelineManager::instance().dispatch(
-            device_id, "softmax_cross_entropy",
+            device_id, KernelId::softmax_cross_entropy,
             {gpu_buf(), t_f32->gpu_buf(), out->gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), rows);
         return out;
     }
@@ -242,10 +237,10 @@ NativeTensor::cross_entropy_grad(const IntrusivePtr<NativeTensor> &targets,
              (g_f32 != nullptr && g_f32->numel == 1) ? 1u : 0u,
              scale};
 
-        VulkanBuffer *g_buf = g_f32 ? g_f32->gpu_buf() : out->gpu_buf();
+        VulkanBuffer *g_buf = opt_gpu_buf(g_f32);
 
         VulkanPipelineManager::instance().dispatch(
-            device_id, "softmax_cross_entropy",
+            device_id, KernelId::softmax_cross_entropy,
             {gpu_buf(), t_f32->gpu_buf(), out->gpu_buf(), g_buf}, &pc, sizeof(pc), rows);
         return out;
     }
@@ -323,16 +318,11 @@ IntrusivePtr<NativeTensor> NativeTensor::embedding(IntrusivePtr<NativeTensor> we
 
     if (device_id >= 0)
     {
-        struct
-        {
-            uint32_t num_indices;
-            uint32_t embedding_dim;
-            uint32_t num_embeddings;
-            int32_t padding_idx;
-        } pc{num_indices, embedding_dim, num_embeddings, static_cast<int32_t>(padding_idx)};
+        EmbeddingParams pc{num_indices, embedding_dim, num_embeddings,
+                           static_cast<int32_t>(padding_idx)};
 
         uint32_t groups = (static_cast<uint32_t>(out->numel) + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(device_id, "embedding_forward",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::embedding_forward,
                                                    {gpu_buf(), weight->gpu_buf(), out->gpu_buf()},
                                                    &pc, sizeof(pc), groups, 1, 1);
     }
@@ -393,18 +383,12 @@ IntrusivePtr<NativeTensor> NativeTensor::embedding_backward(IntrusivePtr<NativeT
 
     if (device_id >= 0)
     {
-        struct
-        {
-            uint32_t num_indices;
-            uint32_t embedding_dim;
-            uint32_t num_embeddings;
-            int32_t padding_idx;
-        } pc{num_indices, embedding_dim, num_emb, static_cast<int32_t>(padding_idx)};
+        EmbeddingParams pc{num_indices, embedding_dim, num_emb, static_cast<int32_t>(padding_idx)};
 
         uint32_t gx = (embedding_dim + 31u) / 32u;
         uint32_t gy = (num_emb + 7u) / 8u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "embedding_backward",
+            device_id, KernelId::embedding_backward,
             {idx_f32->gpu_buf(), gpu_buf(), grad_weight->gpu_buf()}, &pc, sizeof(pc), gx, gy, 1);
     }
     else

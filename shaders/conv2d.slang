@@ -1,19 +1,4 @@
-struct Conv2dParams {
-    uint N;
-    uint C_in;
-    uint H_in;
-    uint W_in;
-    uint C_out;
-    uint H_out;
-    uint W_out;
-    uint kH;
-    uint kW;
-    uint stride_h;
-    uint stride_w;
-    uint pad_h;
-    uint pad_w;
-    uint has_bias;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] Conv2dParams pc;
 

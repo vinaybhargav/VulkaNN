@@ -13,14 +13,7 @@
 //   d(B_bar_u)_t = dh_t
 //   d(A_bar)_t   = dh_t * h_{t-1}
 
-struct SSMParams {
-    uint B;      // Batch size
-    uint D;      // Inner model dimension (d_inner)
-    uint L;      // Sequence length
-    uint N;      // SSM state dimension (d_state, typically <= 32)
-    uint has_D;  // 1 if skip vector D[d] is provided
-    uint has_z;  // 1 if gated output y * SiLU(z) is fused
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> ssmIn0; // u [B, D, L]
 [[vk::binding(1, 0)]] StructuredBuffer<float> ssmIn1; // delta [B, D, L] (post-softplus > 0)
