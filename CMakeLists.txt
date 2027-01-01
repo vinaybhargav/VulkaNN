@@ -205,6 +205,7 @@ add_custom_target(vulkann_shaders ALL DEPENDS ${SPV_OUTPUTS})
 # Extension module
 set(SOURCES
     src/autograd/engine.cpp
+    src/compiler/slang_jit.cpp
     src/runtime/vk_context.cpp
     src/runtime/vk_graph.cpp
     src/runtime/vk_memory.cpp
@@ -226,9 +227,10 @@ set(SOURCES
     src/bindings.cpp
 )
 
+find_library(SLANG_COMPILER_LIB slang-compiler REQUIRED)
 nanobind_add_module(_vulkann_backend NB_STATIC NOMINSIZE NB_SUPPRESS_WARNINGS ${SOURCES})
 target_compile_options(_vulkann_backend PRIVATE ${VULKANN_WARNING_FLAGS})
-target_link_libraries(_vulkann_backend PRIVATE ${VULKAN_LIB})
+target_link_libraries(_vulkann_backend PRIVATE ${VULKAN_LIB} ${SLANG_COMPILER_LIB})
 find_package(OpenMP)
 if(OpenMP_CXX_FOUND)
     target_link_libraries(_vulkann_backend PRIVATE OpenMP::OpenMP_CXX)

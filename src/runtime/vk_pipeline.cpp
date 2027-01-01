@@ -202,6 +202,25 @@ void VulkanPipelineManager::destroy_device_pipelines(VulkanDeviceContext &dev)
         rec.initialized = false;
     }
 
+    {
+        std::lock_guard<std::mutex> jlk(dev.jit_pipeline_mutex);
+        for (auto &kv : dev.jit_pipelines)
+        {
+            PipelineRecord &rec = kv.second;
+            if (rec.compute_pipeline != VK_NULL_HANDLE)
+                vkDestroyPipeline(dev.device, rec.compute_pipeline, nullptr);
+            if (rec.pipeline_layout != VK_NULL_HANDLE)
+                vkDestroyPipelineLayout(dev.device, rec.pipeline_layout, nullptr);
+            if (rec.desc_pool != VK_NULL_HANDLE)
+                vkDestroyDescriptorPool(dev.device, rec.desc_pool, nullptr);
+            if (rec.desc_layout != VK_NULL_HANDLE)
+                vkDestroyDescriptorSetLayout(dev.device, rec.desc_layout, nullptr);
+            if (rec.shader_module != VK_NULL_HANDLE)
+                vkDestroyShaderModule(dev.device, rec.shader_module, nullptr);
+        }
+        dev.jit_pipelines.clear();
+    }
+
     std::lock_guard<std::mutex> lock(dev.pipeline_cache_mutex);
     if (dev.pipeline_cache != VK_NULL_HANDLE)
     {
@@ -598,6 +617,151 @@ void VulkanPipelineManager::dispatch_check_numerics(uint32_t device_id, VulkanBu
             return DescriptorAllocation{rec.desc_pool, desc_set};
         },
         keep_bufs);
+}
+
+void VulkanPipelineManager::dispatch_jit(uint32_t device_id, uint64_t spirv_hash,
+                                         const std::vector<uint32_t> &spirv,
+                                         std::span<VulkanBuffer *const> buffers,
+                                         const void *push_constants, size_t push_constants_size,
+                                         uint32_t group_count_x, uint32_t group_count_y,
+                                         uint32_t group_count_z)
+{
+    if (group_count_x == 0 || group_count_y == 0 || group_count_z == 0)
+    {
+        return;
+    }
+
+    auto dev = VulkanManager::instance_ref().get_device(device_id);
+    PipelineRecord *rec_ptr = nullptr;
+    {
+        std::lock_guard<std::mutex> jlk(dev->jit_pipeline_mutex);
+        auto it = dev->jit_pipelines.find(spirv_hash);
+        if (it == dev->jit_pipelines.end())
+        {
+            PipelineRecord rec;
+            rec.device = dev->device;
+            rec.num_buffers = static_cast<uint32_t>(buffers.size());
+
+            VkShaderModuleCreateInfo module_info{};
+            module_info.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+            module_info.codeSize = spirv.size() * sizeof(uint32_t);
+            module_info.pCode = spirv.data();
+            if (vkCreateShaderModule(dev->device, &module_info, nullptr, &rec.shader_module) !=
+                VK_SUCCESS)
+            {
+                throw std::runtime_error("vkCreateShaderModule failed for JIT kernel");
+            }
+
+            std::vector<VkDescriptorSetLayoutBinding> bindings(buffers.size());
+            for (uint32_t i = 0; i < static_cast<uint32_t>(buffers.size()); ++i)
+            {
+                bindings[i].binding = i;
+                bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                bindings[i].descriptorCount = 1;
+                bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            }
+
+            VkDescriptorSetLayoutCreateInfo layout_info{};
+            layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+            if (dev->has_push_descriptor && dev->cmd_push_descriptor_set != nullptr)
+            {
+                layout_info.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+            }
+            layout_info.bindingCount = static_cast<uint32_t>(bindings.size());
+            layout_info.pBindings = bindings.data();
+            if (vkCreateDescriptorSetLayout(dev->device, &layout_info, nullptr, &rec.desc_layout) !=
+                VK_SUCCESS)
+            {
+                throw std::runtime_error("vkCreateDescriptorSetLayout failed for JIT kernel");
+            }
+
+            VkPushConstantRange pc_range{};
+            pc_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            pc_range.offset = 0;
+            pc_range.size = static_cast<uint32_t>(push_constants_size);
+
+            VkPipelineLayoutCreateInfo pl_info{};
+            pl_info.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+            pl_info.setLayoutCount = 1;
+            pl_info.pSetLayouts = &rec.desc_layout;
+            if (push_constants_size > 0)
+            {
+                pl_info.pushConstantRangeCount = 1;
+                pl_info.pPushConstantRanges = &pc_range;
+            }
+            if (vkCreatePipelineLayout(dev->device, &pl_info, nullptr, &rec.pipeline_layout) !=
+                VK_SUCCESS)
+            {
+                throw std::runtime_error("vkCreatePipelineLayout failed for JIT kernel");
+            }
+
+            VkComputePipelineCreateInfo cp_info{};
+            cp_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            cp_info.layout = rec.pipeline_layout;
+            cp_info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            cp_info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            cp_info.stage.module = rec.shader_module;
+            cp_info.stage.pName = "main";
+            VkPipelineCache pcache = ensure_device_pipeline_cache(*dev);
+            if (vkCreateComputePipelines(dev->device, pcache, 1, &cp_info, nullptr,
+                                         &rec.compute_pipeline) != VK_SUCCESS)
+            {
+                throw std::runtime_error("vkCreateComputePipelines failed for JIT kernel");
+            }
+            rec.initialized = true;
+            it = dev->jit_pipelines.emplace(spirv_hash, std::move(rec)).first;
+        }
+        rec_ptr = &it->second;
+    }
+
+    PipelineRecord &rec = *rec_ptr;
+    const bool use_push = dev->has_push_descriptor && dev->cmd_push_descriptor_set != nullptr;
+    dev->record_dispatch(
+        [&](VkCommandBuffer cmd) -> DescriptorAllocation
+        {
+            std::vector<VkDescriptorBufferInfo> buf_infos(buffers.size());
+            std::vector<VkWriteDescriptorSet> writes(buffers.size());
+            VkDescriptorSet desc_set = VK_NULL_HANDLE;
+            if (!use_push)
+            {
+                desc_set = allocate_descriptor_set(*dev, rec, KernelId::elementwise_unary_vec4);
+            }
+            for (uint32_t i = 0; i < static_cast<uint32_t>(buffers.size()); ++i)
+            {
+                VulkanBuffer *b = buffers[i];
+                buf_infos[i].buffer = b->buffer;
+                buf_infos[i].offset = b->arena_offset;
+                buf_infos[i].range = b->size;
+                writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[i].dstSet = desc_set;
+                writes[i].dstBinding = i;
+                writes[i].descriptorCount = 1;
+                writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[i].pBufferInfo = &buf_infos[i];
+            }
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rec.compute_pipeline);
+            if (use_push)
+            {
+                dev->cmd_push_descriptor_set(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+                                             rec.pipeline_layout, 0,
+                                             static_cast<uint32_t>(writes.size()), writes.data());
+            }
+            else
+            {
+                vkUpdateDescriptorSets(dev->device, static_cast<uint32_t>(writes.size()),
+                                       writes.data(), 0, nullptr);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, rec.pipeline_layout, 0,
+                                        1, &desc_set, 0, nullptr);
+            }
+            if (push_constants != nullptr && push_constants_size > 0)
+            {
+                vkCmdPushConstants(cmd, rec.pipeline_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                                   static_cast<uint32_t>(push_constants_size), push_constants);
+            }
+            vkCmdDispatch(cmd, group_count_x, group_count_y, group_count_z);
+            return DescriptorAllocation{rec.desc_pool, desc_set};
+        },
+        buffers);
 }
 
 } // namespace vulkann

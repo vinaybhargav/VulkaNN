@@ -12,6 +12,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <vulkan/vulkan.h>
 
@@ -120,8 +121,11 @@ class VulkanDeviceContext
     std::vector<CooperativeMatrixConfig> cooperative_matrix_configs;
     std::unique_ptr<DeviceMemoryPool, DeviceMemoryPoolDeleter> memory_pool;
 
-    // Per-device lock-free pipeline table, cache, dummy zero buffer, and crash breadcrumbs
+    // Per-device lock-free pipeline table, JIT pipeline cache, cache, dummy zero buffer, and crash
+    // breadcrumbs
     std::array<OncePipelineSlot, kNumKernels> pipelines{};
+    std::mutex jit_pipeline_mutex;
+    std::unordered_map<uint64_t, PipelineRecord> jit_pipelines;
     std::mutex pipeline_cache_mutex;
     VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
     bool pipeline_cache_dirty = false;

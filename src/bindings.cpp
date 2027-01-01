@@ -1,5 +1,6 @@
 #include "autograd/engine.hpp"
 #include "autograd/nodes.hpp"
+#include "compiler/slang_jit.hpp"
 #include "core/intrusive_ptr.hpp"
 #include "core/small_vec.hpp"
 #include "runtime/vk_context.hpp"
@@ -1780,4 +1781,113 @@ NB_MODULE(_vulkann_backend, m)
             return stats;
         },
         nb::arg("device_id") = -1, nb::arg("depth") = 64, nb::arg("iters") = 50);
+
+    // -----------------------------------------------------------------------
+    // In-Process libslang JIT Compiler & Fused Dispatch Bindings (v0.2.6)
+    // -----------------------------------------------------------------------
+    m.def(
+        "jit_compile_slang",
+        [](const std::string &source, const std::string &entry_point)
+        {
+            compiler::JitCompileResult res;
+            {
+                nb::gil_scoped_release release;
+                res = compiler::SlangJitCompiler::instance().compile_to_spirv(source, entry_point);
+            }
+            nb::dict d;
+            d["hash"] = res.hash;
+            d["spirv_bytes"] = res.spirv.size() * sizeof(uint32_t);
+            d["cache_hit"] = res.cache_hit;
+            d["compile_count"] = compiler::SlangJitCompiler::instance().compile_count();
+            return d;
+        },
+        nb::arg("source"), nb::arg("entry_point") = "fused_main");
+
+    m.def("jit_compile_count",
+          []() { return compiler::SlangJitCompiler::instance().compile_count(); });
+
+    m.def("jit_clear_cache", []() { compiler::SlangJitCompiler::instance().clear_memory_cache(); });
+
+    m.def(
+        "jit_dispatch_fused",
+        [](uint32_t device_id, const std::string &source, const std::string &entry_point,
+           std::vector<IntrusivePtr<NativeTensor>> tensors, uint32_t n_elems)
+        {
+            if (n_elems == 0 || tensors.empty())
+            {
+                return;
+            }
+            nb::gil_scoped_release release;
+            auto res = compiler::SlangJitCompiler::instance().compile_to_spirv(source, entry_point);
+            std::vector<VulkanBuffer *> bufs;
+            bufs.reserve(tensors.size());
+            for (const auto &t : tensors)
+            {
+                bufs.push_back(t->gpu_buf());
+            }
+            struct FusedPC
+            {
+                uint32_t n;
+            } pc{n_elems};
+            const uint32_t gx = (n_elems + 255u) / 256u;
+            VulkanPipelineManager::instance().dispatch_jit(device_id, res.hash, res.spirv, bufs,
+                                                           &pc, sizeof(pc), gx, 1u, 1u);
+        },
+        nb::arg("device_id"), nb::arg("source"), nb::arg("entry_point"), nb::arg("tensors"),
+        nb::arg("n_elems"));
+
+    // -----------------------------------------------------------------------
+    // In-Process libslang JIT Compiler & Fused Dispatch Bindings (v0.2.6)
+    // -----------------------------------------------------------------------
+    m.def(
+        "jit_compile_slang",
+        [](const std::string &source, const std::string &entry_point)
+        {
+            compiler::JitCompileResult res;
+            {
+                nb::gil_scoped_release release;
+                res = compiler::SlangJitCompiler::instance().compile_to_spirv(source, entry_point);
+            }
+            nb::dict d;
+            d["hash"] = res.hash;
+            d["spirv_bytes"] = res.spirv.size() * sizeof(uint32_t);
+            d["cache_hit"] = res.cache_hit;
+            d["compile_count"] = compiler::SlangJitCompiler::instance().compile_count();
+            return d;
+        },
+        nb::arg("source"), nb::arg("entry_point") = "fused_main");
+
+    m.def("jit_compile_count", []() { return compiler::SlangJitCompiler::instance().compile_count(); });
+
+    m.def("jit_clear_cache",
+          []() { compiler::SlangJitCompiler::instance().clear_memory_cache(); });
+
+    m.def(
+        "jit_dispatch_fused",
+        [](uint32_t device_id, const std::string &source, const std::string &entry_point,
+           std::vector<IntrusivePtr<NativeTensor>> tensors, uint32_t n_elems)
+        {
+            if (n_elems == 0 || tensors.empty())
+            {
+                return;
+            }
+            nb::gil_scoped_release release;
+            auto res =
+                compiler::SlangJitCompiler::instance().compile_to_spirv(source, entry_point);
+            std::vector<VulkanBuffer *> bufs;
+            bufs.reserve(tensors.size());
+            for (const auto &t : tensors)
+            {
+                bufs.push_back(t->gpu_buf());
+            }
+            struct FusedPC
+            {
+                uint32_t n;
+            } pc{n_elems};
+            const uint32_t gx = (n_elems + 255u) / 256u;
+            VulkanPipelineManager::instance().dispatch_jit(device_id, res.hash, res.spirv, bufs,
+                                                           &pc, sizeof(pc), gx, 1u, 1u);
+        },
+        nb::arg("device_id"), nb::arg("source"), nb::arg("entry_point"), nb::arg("tensors"),
+        nb::arg("n_elems"));
 }

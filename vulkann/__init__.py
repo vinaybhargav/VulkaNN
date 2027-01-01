@@ -14,7 +14,8 @@ from typing import Any, List, Optional, Tuple, Union
 from . import _vulkann_backend as _backend
 from . import amp, debug, fft, linalg, nn, optim, quantization, utils
 from .autograd import backward, enable_grad, is_grad_enabled, no_grad
-from .graph import VulkanGraph, compile
+from .compile import SymInt, compile
+from .graph import VulkanGraph
 from .serialization import load_safetensors, save_safetensors
 from .tensor import (
     Device,
@@ -37,7 +38,7 @@ from .tensor import (
 from .tensor import bool_dtype as _bool_dtype
 from .testing import gradcheck
 
-__version__ = "0.2.5"
+__version__ = "0.2.6"
 
 _rng_lock = threading.Lock()
 _rng_seed: _builtins.int = 0x5DEECE66D
