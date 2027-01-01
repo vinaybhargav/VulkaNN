@@ -25,7 +25,8 @@ GPU_DEVICES = [f"vk:{i}" for i in range(torch.vulkan.device_count())]
 
 
 def test_pyproject_zero_dependencies_and_version():
-    assert torch.__version__ == "0.2.3"
+    ver_parts = tuple(int(p) for p in torch.__version__.split(".")[:3])
+    assert ver_parts >= (0, 2, 3)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(root, "pyproject.toml"), "rb") as f:
         data = tomllib.load(f)

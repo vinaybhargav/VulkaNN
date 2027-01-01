@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "vulkann"
-version = "0.2.3"
+version = "0.2.4"
 description = "Vendor-agnostic deep learning on pure Vulkan compute"
 readme = "README.md"
 authors = [{ name = "Vinay B" }]

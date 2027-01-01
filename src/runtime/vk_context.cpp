@@ -123,6 +123,7 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     bool has_coopmat2_ext = false;
     bool has_coopmat_maint1_ext = false;
     bool has_device_fault_ext = false;
+    bool has_bda_ext = false;
     for (const auto &e : available_exts)
     {
         if (std::strcmp(e.extensionName, "VK_KHR_cooperative_matrix") == 0)
@@ -150,6 +151,10 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
         {
             has_push_descriptor = true;
             enabled_extensions.push_back("VK_KHR_push_descriptor");
+        }
+        else if (std::strcmp(e.extensionName, "VK_KHR_buffer_device_address") == 0)
+        {
+            has_bda_ext = true;
         }
         else if (std::strcmp(e.extensionName, "VK_EXT_device_fault") == 0)
         {
@@ -250,6 +255,26 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
         }
     }
 
+    VkPhysicalDeviceBufferDeviceAddressFeatures bda_features{};
+    bda_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES;
+    if (has_bda_ext || VK_API_VERSION_MINOR(properties.apiVersion) >= 2 ||
+        VK_API_VERSION_MAJOR(properties.apiVersion) > 1)
+    {
+        VkPhysicalDeviceFeatures2 test_feats{};
+        test_feats.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        test_feats.pNext = &bda_features;
+        vkGetPhysicalDeviceFeatures2(physical_device, &test_feats);
+        if (bda_features.bufferDeviceAddress == VK_TRUE)
+        {
+            has_buffer_device_address = true;
+            if (VK_API_VERSION_MAJOR(properties.apiVersion) == 1 &&
+                VK_API_VERSION_MINOR(properties.apiVersion) < 2 && has_bda_ext)
+            {
+                enabled_extensions.push_back("VK_KHR_buffer_device_address");
+            }
+        }
+    }
+
     VkPhysicalDeviceShaderFloat16Int8Features enabled_float16{};
     enabled_float16.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES;
     enabled_float16.shaderFloat16 = capabilities.float16_arithmetic ? VK_TRUE : VK_FALSE;
@@ -285,6 +310,11 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     {
         *chain_tail = &fault_features;
         chain_tail = &fault_features.pNext;
+    }
+    if (has_buffer_device_address)
+    {
+        *chain_tail = &bda_features;
+        chain_tail = &bda_features.pNext;
     }
 
     VkPhysicalDevice16BitStorageFeatures enabled_16bit{};
@@ -334,6 +364,20 @@ VulkanDeviceContext::VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev)
     {
         get_device_fault_info = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(
             vkGetDeviceProcAddr(device, "vkGetDeviceFaultInfoEXT"));
+    }
+    if (has_buffer_device_address)
+    {
+        get_buffer_device_address = reinterpret_cast<PFN_vkGetBufferDeviceAddress>(
+            vkGetDeviceProcAddr(device, "vkGetBufferDeviceAddress"));
+        if (get_buffer_device_address == nullptr)
+        {
+            get_buffer_device_address = reinterpret_cast<PFN_vkGetBufferDeviceAddress>(
+                vkGetDeviceProcAddr(device, "vkGetBufferDeviceAddressKHR"));
+        }
+        if (get_buffer_device_address == nullptr)
+        {
+            has_buffer_device_address = false;
+        }
     }
 
     // Query cooperative matrix properties
@@ -491,6 +535,7 @@ VulkanDeviceContext::~VulkanDeviceContext()
     if (device != VK_NULL_HANDLE)
     {
         vkDeviceWaitIdle(device);
+        memory_pool.reset();
         VulkanPipelineManager::destroy_device_pipelines(*this);
         if (breadcrumbs.mapped != nullptr && breadcrumbs.memory != VK_NULL_HANDLE)
         {
@@ -1051,6 +1096,7 @@ DeviceInfo VulkanManager::get_device_info(uint32_t device_id)
     // Populate cooperative matrix capabilities
     auto dev = get_device(device_id);
     info.has_cooperative_matrix = dev->has_cooperative_matrix;
+    info.has_buffer_device_address = dev->has_buffer_device_address;
     info.cooperative_matrix_configs = dev->cooperative_matrix_configs;
     info.capabilities = dev->capabilities;
 

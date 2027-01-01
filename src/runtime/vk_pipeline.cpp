@@ -407,7 +407,10 @@ void VulkanPipelineManager::dispatch(uint32_t device_id, KernelId kid,
             throw std::runtime_error("Device mismatch in kernel '" + std::string(kernel_name(kid)) +
                                      "' at binding " + std::to_string(i) +
                                      ": expected vk:" + std::to_string(device_id) +
-                                     ", got vk:" + std::to_string(b->device_ctx->device_id));
+                                     ", got vk:" + std::to_string(b->device_ctx->device_id) +
+                                     " (buffer_bytes=" + std::to_string(b->size) +
+                                     "). Call tensor.to('vk:" + std::to_string(device_id) +
+                                     "') to move them to the same device.");
         }
     }
 

@@ -133,6 +133,11 @@ uintptr_t NativeTensor::data_ptr() const
     auto buf = gpu_buf();
     if (!buf)
         return 0;
+    const uint64_t bda = buf->device_address();
+    if (bda != 0ULL)
+    {
+        return static_cast<uintptr_t>(bda) + static_cast<uintptr_t>(byte_off);
+    }
     return reinterpret_cast<uintptr_t>(buf->buffer) + static_cast<uintptr_t>(buf->arena_offset) +
            static_cast<uintptr_t>(byte_off);
 }

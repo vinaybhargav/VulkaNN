@@ -8,6 +8,7 @@
 #include "tensor.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
@@ -20,6 +21,77 @@
 #include <vector>
 
 namespace nb = nanobind;
+
+namespace
+{
+
+struct ScopedPyAllocSite
+{
+    uint32_t prev_site = 0;
+
+    explicit ScopedPyAllocSite(const char *scope = "")
+    {
+        prev_site = vulkann::VulkanMemoryManager::current_alloc_site();
+        PyFrameObject *borrowed = PyEval_GetFrame();
+        if (!borrowed)
+        {
+            return;
+        }
+        PyFrameObject *cur = borrowed;
+        Py_INCREF(cur);
+        const char *chosen_file = nullptr;
+        int chosen_line = 0;
+        for (int depth = 0; depth < 6 && cur != nullptr; ++depth)
+        {
+            PyCodeObject *code = PyFrame_GetCode(cur);
+            const char *fname = nullptr;
+            if (code && code->co_filename)
+            {
+                fname = PyUnicode_AsUTF8(code->co_filename);
+            }
+            const int lineno = PyFrame_GetLineNumber(cur);
+            if (code)
+            {
+                Py_DECREF(code);
+            }
+            if (fname != nullptr)
+            {
+                if (chosen_file == nullptr)
+                {
+                    chosen_file = fname;
+                    chosen_line = lineno;
+                }
+                if (std::strstr(fname, "/vulkann/") == nullptr &&
+                    std::strstr(fname, "\\vulkann\\") == nullptr)
+                {
+                    chosen_file = fname;
+                    chosen_line = lineno;
+                    break;
+                }
+            }
+            PyFrameObject *next = PyFrame_GetBack(cur);
+            Py_DECREF(cur);
+            cur = next;
+        }
+        if (cur)
+        {
+            Py_DECREF(cur);
+        }
+        if (chosen_file != nullptr)
+        {
+            const uint32_t sid =
+                vulkann::VulkanMemoryManager::register_alloc_site(scope, chosen_file, chosen_line);
+            vulkann::VulkanMemoryManager::set_current_alloc_site(sid);
+        }
+    }
+
+    ~ScopedPyAllocSite()
+    {
+        vulkann::VulkanMemoryManager::set_current_alloc_site(prev_site);
+    }
+};
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // Custom zero-allocation nanobind type casters for IntrusivePtr<T> and ShapeVec
@@ -567,6 +639,7 @@ void flatten_py_sequence(PyObject *obj, ScalarType dt, uint8_t *dst, size_t &cur
 IntrusivePtr<NativeTensor> native_from_py_data(nb::object obj, int device_id,
                                                const std::string &target_dtype)
 {
+    ScopedPyAllocSite site("from_py_data");
     // 1. Zero-copy / direct C++20 Buffer Protocol & CPU DLPack path
     AnyCpuArray cpu_arr;
     if (nb::try_cast<AnyCpuArray>(obj, cpu_arr, false))
@@ -674,6 +747,7 @@ NB_MODULE(_vulkann_backend, m)
                   configs.append(cd);
               }
               d["cooperative_matrix_configs"] = configs;
+              d["has_buffer_device_address"] = info.has_buffer_device_address;
               return d;
           });
 
@@ -693,6 +767,7 @@ NB_MODULE(_vulkann_backend, m)
                   d["total_memory"] = info.total_memory;
                   d["is_discrete"] = info.is_discrete;
                   d["has_cooperative_matrix"] = info.has_cooperative_matrix;
+                  d["has_buffer_device_address"] = info.has_buffer_device_address;
                   d["cooperative_matrix_configs_count"] = info.cooperative_matrix_configs.size();
                   pylist.append(d);
               }
@@ -751,6 +826,93 @@ NB_MODULE(_vulkann_backend, m)
     m.def("live_allocation_count",
           []() { return VulkanMemoryManager::instance().live_allocation_count(); });
 
+    m.def(
+        "memory_summary",
+        [](int device_id)
+        {
+            const MemorySummary s = VulkanMemoryManager::instance().memory_summary(device_id);
+            nb::dict d;
+            d["device_id"] = s.device_id;
+            d["allocated_bytes"] = s.allocated_bytes;
+            d["reserved_bytes"] = s.reserved_bytes;
+            d["free_bytes"] = s.free_bytes;
+            d["largest_free_block"] = s.largest_free_block;
+            d["fragmentation_ratio"] = s.fragmentation_ratio;
+            d["driver_allocations"] = s.driver_allocations;
+            d["live_allocations"] = s.live_allocations;
+            d["slab_count"] = s.slab_count;
+            d["preferred_slab_bytes"] = s.preferred_slab_bytes;
+            d["has_bda"] = s.has_bda;
+            nb::list sites;
+            for (const auto &site : s.sites)
+            {
+                nb::dict sd;
+                sd["scope"] = site.scope;
+                sd["file"] = site.file;
+                sd["line"] = site.line;
+                sd["bytes"] = site.bytes;
+                sd["count"] = site.count;
+                sites.append(sd);
+            }
+            d["sites"] = sites;
+            return d;
+        },
+        nb::arg("device_id") = -1);
+
+    m.def(
+        "memory_snapshot",
+        [](int device_id)
+        {
+            const auto snaps = VulkanMemoryManager::instance().memory_snapshot(device_id);
+            nb::list out;
+            for (const auto &b : snaps)
+            {
+                nb::dict bd;
+                bd["device_id"] = b.device_id;
+                bd["slab_index"] = b.slab_index;
+                bd["offset"] = b.offset;
+                bd["size"] = b.size;
+                bd["is_free"] = b.is_free;
+                bd["alloc_id"] = b.alloc_id;
+                bd["scope"] = b.scope;
+                bd["file"] = b.file;
+                bd["line"] = b.line;
+                out.append(bd);
+            }
+            return out;
+        },
+        nb::arg("device_id") = -1);
+
+    m.def(
+        "benchmark_tlsf_alloc_free",
+        [](uint32_t device_id, size_t size_bytes, size_t iters)
+        {
+            // Warmup slab + recycled shell cache so driver/heap allocations are excluded.
+            for (size_t i = 0; i < 100; ++i)
+            {
+                auto warm = VulkanMemoryManager::instance().allocate(device_id, size_bytes);
+                (void)warm;
+            }
+            const size_t driver_before = VulkanMemoryManager::instance().driver_allocation_count(
+                static_cast<int>(device_id));
+            const auto t0 = std::chrono::steady_clock::now();
+            for (size_t i = 0; i < iters; ++i)
+            {
+                auto buf = VulkanMemoryManager::instance().allocate(device_id, size_bytes);
+                (void)buf;
+            }
+            const auto t1 = std::chrono::steady_clock::now();
+            const size_t driver_after = VulkanMemoryManager::instance().driver_allocation_count(
+                static_cast<int>(device_id));
+            const double ns_per_op = std::chrono::duration<double, std::nano>(t1 - t0).count() /
+                                     static_cast<double>(std::max<size_t>(iters, 1u));
+            nb::dict res;
+            res["ns_per_alloc_free"] = ns_per_op;
+            res["driver_alloc_delta"] = driver_after - driver_before;
+            return res;
+        },
+        nb::arg("device_id") = 0, nb::arg("size_bytes") = 4096, nb::arg("iters") = 10000);
+
     m.def("native_tensor_heap_allocations", []() { return NativeTensor::heap_alloc_count(); });
 
     // Debug runtime hooks (crash breadcrumbs + blocking-sync detector)
@@ -806,7 +968,10 @@ NB_MODULE(_vulkann_backend, m)
     // NativeTensor Bindings (IntrusivePtr + SmallVec<int64_t, 6> + pooled wrapper slots)
     nb::class_<NativeTensor>(m, "NativeTensor", nb::is_final(), nb::pooled(256))
         .def(nb::new_([](const ShapeVec &shape, int dev_id, const std::string &dt)
-                      { return make_intrusive<NativeTensor>(shape, dev_id, parse_dtype(dt)); }),
+                      {
+                          ScopedPyAllocSite site("NativeTensor");
+                          return make_intrusive<NativeTensor>(shape, dev_id, parse_dtype(dt));
+                      }),
              nb::arg("shape"), nb::arg("device_id") = 0, nb::arg("dtype") = "float32")
         .def_static(
             "create", [](const ShapeVec &shape, int dev_id, const std::string &dt)
@@ -825,8 +990,15 @@ NB_MODULE(_vulkann_backend, m)
         .def("version", &NativeTensor::version)
         .def("bump_version", &NativeTensor::bump_version)
         .def("data_ptr", &NativeTensor::data_ptr)
-        .def("to_device", &NativeTensor::to_device, nb::arg("target_device_id"),
-             nb::call_guard<nb::gil_scoped_release>())
+        .def(
+            "to_device",
+            [](NativeTensor &self, int target_device_id)
+            {
+                ScopedPyAllocSite site("to_device");
+                nb::gil_scoped_release release;
+                return self.to_device(target_device_id);
+            },
+            nb::arg("target_device_id"))
         .def("copy_from_numpy",
              [](NativeTensor &self, nb::object arr_obj)
              {

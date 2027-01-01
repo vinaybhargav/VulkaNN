@@ -38,7 +38,8 @@ def _check_same_device(a: "Tensor", b: "Tensor", op_name: str = "operation"):
     if a.device != b.device:
         raise RuntimeError(
             f"Expected all tensors to be on the same device for {op_name}, "
-            f"but found '{a.device}' and '{b.device}'. "
+            f"but found '{a.device}' (shape={a.shape}, strides={a.strides}, dtype={a.dtype.name}) "
+            f"and '{b.device}' (shape={b.shape}, strides={b.strides}, dtype={b.dtype.name}). "
             f"Call tensor.to('{a.device}') or model.to('{a.device}') to move them to the same device."
         )
 

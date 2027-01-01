@@ -37,7 +37,7 @@ from .tensor import (
 from .tensor import bool_dtype as _bool_dtype
 from .testing import gradcheck
 
-__version__ = "0.2.3"
+__version__ = "0.2.4"
 
 _rng_lock = threading.Lock()
 _rng_seed: _builtins.int = 0x5DEECE66D
@@ -1162,6 +1162,58 @@ class _VulkanInfo:
     @staticmethod
     def live_allocation_count() -> _builtins.int:
         return _backend.live_allocation_count()
+
+    @staticmethod
+    def has_bda(device_id: _builtins.int | str | Device = 0) -> _builtins.bool:
+        if isinstance(device_id, (str, Device)):
+            dev = Device(device_id)
+            if dev.type == "cpu":
+                return False
+            device_id = dev.index
+        return _builtins.bool(
+            _backend.get_device_info(_builtins.int(device_id)).get(
+                "has_buffer_device_address", False
+            )
+        )
+
+    @staticmethod
+    def memory_summary(device: _builtins.int | str | Device | None = None) -> dict:
+        dev_id = -1
+        if device is not None:
+            if isinstance(device, (str, Device)):
+                d = Device(device)
+                if d.type == "cpu":
+                    return {
+                        "device_id": -1,
+                        "allocated_bytes": 0,
+                        "reserved_bytes": 0,
+                        "free_bytes": 0,
+                        "largest_free_block": 0,
+                        "fragmentation_ratio": 0.0,
+                        "driver_allocations": 0,
+                        "live_allocations": 0,
+                        "slab_count": 0,
+                        "preferred_slab_bytes": 0,
+                        "has_bda": False,
+                        "sites": [],
+                    }
+                dev_id = d.index
+            else:
+                dev_id = _builtins.int(device)
+        return _backend.memory_summary(dev_id)
+
+    @staticmethod
+    def memory_snapshot(device: _builtins.int | str | Device | None = None) -> list:
+        dev_id = -1
+        if device is not None:
+            if isinstance(device, (str, Device)):
+                d = Device(device)
+                if d.type == "cpu":
+                    return []
+                dev_id = d.index
+            else:
+                dev_id = _builtins.int(device)
+        return _backend.memory_snapshot(dev_id)
 
     @classmethod
     def get_device_tflops(

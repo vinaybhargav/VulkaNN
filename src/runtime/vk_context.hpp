@@ -20,6 +20,12 @@ namespace vulkann
 
 class VulkanBuffer;
 class VulkanGraph;
+struct DeviceMemoryPool;
+
+struct DeviceMemoryPoolDeleter
+{
+    void operator()(DeviceMemoryPool *ptr) const noexcept;
+};
 
 struct CooperativeMatrixConfig
 {
@@ -68,6 +74,7 @@ struct DeviceInfo
     VkDeviceSize total_memory;
     bool is_discrete;
     bool has_cooperative_matrix = false;
+    bool has_buffer_device_address = false;
     std::vector<CooperativeMatrixConfig> cooperative_matrix_configs;
     DeviceCapabilities capabilities;
 };
@@ -106,9 +113,12 @@ class VulkanDeviceContext
     bool has_cooperative_matrix = false;
     bool has_push_descriptor = false;
     PFN_vkCmdPushDescriptorSetKHR cmd_push_descriptor_set = nullptr;
+    bool has_buffer_device_address = false;
+    PFN_vkGetBufferDeviceAddress get_buffer_device_address = nullptr;
     bool has_device_fault = false;
     PFN_vkGetDeviceFaultInfoEXT get_device_fault_info = nullptr;
     std::vector<CooperativeMatrixConfig> cooperative_matrix_configs;
+    std::unique_ptr<DeviceMemoryPool, DeviceMemoryPoolDeleter> memory_pool;
 
     // Per-device lock-free pipeline table, cache, dummy zero buffer, and crash breadcrumbs
     std::array<OncePipelineSlot, kNumKernels> pipelines{};
