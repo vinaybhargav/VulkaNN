@@ -94,7 +94,10 @@ def test_vulkan_graph_capture_replay_parity_and_speedup(device):
     vulkann.vulkan.synchronize(device)
     replay_dt = time.perf_counter() - t1
 
-    if device == PREFERRED_VK_DEVICE:
+    dev_idx = int(device.split(":")[1])
+    dev_name = vulkann.vulkan.get_device_properties(dev_idx).get("name", "").lower()
+    is_software = "llvmpipe" in dev_name or "lavapipe" in dev_name
+    if device == PREFERRED_VK_DEVICE and not is_software:
         assert replay_dt < eager_dt, f"Expected replay ({replay_dt:.4f}s) < eager ({eager_dt:.4f}s)"
     g.release()
 
