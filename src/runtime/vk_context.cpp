@@ -937,8 +937,11 @@ void VulkanDeviceContext::flush()
 void VulkanDeviceContext::synchronize()
 {
     DebugRuntime::instance().notify_sync(device_id, "device_synchronize");
-    std::lock_guard<std::mutex> lock(submit_mutex);
-    synchronize_locked();
+    {
+        std::lock_guard<std::mutex> lock(submit_mutex);
+        synchronize_locked();
+    }
+    VulkanPipelineManager::flush_device_pipeline_cache(*this);
 }
 
 void VulkanDeviceContext::submit_transfer(const std::function<void(VkCommandBuffer)> &record)
