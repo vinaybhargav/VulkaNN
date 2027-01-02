@@ -1,9 +1,10 @@
 #include "tensor/tensor_internal.hpp"
+#include "tensor/tensor_iterator.hpp"
 
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
+IntrusivePtr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim)
 {
     if (!is_dense_zero_offset())
     {
@@ -17,29 +18,29 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     const int64_t TOTAL_DIM = -999999;
     if (dim == TOTAL_DIM)
     {
-        std::vector<int64_t> out_shape =
-            keepdim ? std::vector<int64_t>(shape.size(), 1) : std::vector<int64_t>{1};
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        ShapeVec out_shape = keepdim ? ShapeVec(shape.size(), 1) : ShapeVec{1};
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
         if (device_id >= 0)
         {
-            struct
-            {
-                uint32_t num_rows;
-                uint32_t cols;
-                uint32_t op_type;
-            } pc{1, static_cast<uint32_t>(numel), 0};
+            ReductionParams pc{1, static_cast<uint32_t>(numel), 0};
 
-            VulkanPipelineManager::instance().dispatch(
-                device_id, "reduction", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, 1, 1);
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction,
+                                                       {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
+                                                       1, 1, 1);
         }
         else
         {
             const float *in_ptr = cpu_f32();
-            float sum = 0.0f;
+            double sum = 0.0;
+#ifdef _OPENMP
+#pragma omp parallel for reduction(+ : sum) if (numel >= kOmpThreshold) schedule(static)
+#endif
             for (size_t i = 0; i < numel; ++i)
-                sum += in_ptr[i];
-            out->cpu_f32()[0] = sum;
+            {
+                sum += static_cast<double>(in_ptr[i]);
+            }
+            out->cpu_f32()[0] = static_cast<float>(sum);
         }
         return out;
     }
@@ -47,7 +48,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     if (dim < 0)
         dim += static_cast<int64_t>(shape.size());
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (size_t i = 0; i < shape.size(); ++i)
     {
         if (static_cast<int64_t>(i) == dim)
@@ -63,22 +64,18 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
     if (out_shape.empty())
         out_shape.push_back(1);
 
-    auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
     if (device_id >= 0 && dim == static_cast<int64_t>(shape.size()) - 1)
     {
         uint32_t cols = static_cast<uint32_t>(shape.back());
         uint32_t rows = static_cast<uint32_t>(numel / cols);
 
-        struct
-        {
-            uint32_t num_rows;
-            uint32_t cols;
-            uint32_t op_type;
-        } pc{rows, cols, 0};
+        ReductionParams pc{rows, cols, 0};
 
-        VulkanPipelineManager::instance().dispatch(
-            device_id, "reduction", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, rows, 1);
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction,
+                                                   {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1,
+                                                   rows, 1);
         return out;
     }
 
@@ -93,56 +90,72 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_sum(int64_t dim, bool keepdim
             inner *= static_cast<uint32_t>(shape[i]);
         }
 
-        struct
-        {
-            uint32_t outer;
-            uint32_t dim_size;
-            uint32_t inner;
-            uint32_t op_type;
-        } pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]), inner, 0u};
+        GenericReductionParams pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]),
+                                  inner, 0u};
 
         if (inner >= 16u && outer <= 65535u)
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_strided",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_strided,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        (inner + 31u) / 32u, outer);
         }
         else
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_generic",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_generic,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        outer * inner);
         }
         return out;
     }
 
-    // CPU fallback.
-    auto cpu_out = std::make_shared<NativeTensor>(out_shape, -1, ScalarType::Float32);
-    cpu_out->zero_();
+    // CPU SIMD/OpenMP reduction
+    auto cpu_out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Float32);
     const float *in_ptr = cpu_f32();
     float *out_ptr = cpu_out->cpu_f32();
+    size_t outer = 1;
+    size_t inner = 1;
+    for (int64_t i = 0; i < dim; ++i)
+        outer *= static_cast<size_t>(shape[static_cast<size_t>(i)]);
+    const size_t dim_sz = static_cast<size_t>(shape[static_cast<size_t>(dim)]);
+    for (size_t i = static_cast<size_t>(dim) + 1; i < shape.size(); ++i)
+        inner *= static_cast<size_t>(shape[i]);
 
-    for (size_t i = 0; i < numel; ++i)
+    if (inner == 1)
     {
-        size_t rem_idx = i;
-        size_t target_idx = 0;
-        for (int d = static_cast<int>(shape.size()) - 1; d >= 0; --d)
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
         {
-            size_t c = rem_idx % static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            rem_idx /= static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            if (d != dim)
+            const float *row = in_ptr + o * dim_sz;
+            double acc = 0.0;
+            for (size_t k = 0; k < dim_sz; ++k)
+                acc += static_cast<double>(row[k]);
+            out_ptr[o] = static_cast<float>(acc);
+        }
+    }
+    else
+    {
+        cpu_out->zero_();
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
+        {
+            float *dst = out_ptr + o * inner;
+            for (size_t k = 0; k < dim_sz; ++k)
             {
-                int out_d = (d < dim) ? d : (keepdim ? d : d - 1);
-                target_idx += c * static_cast<size_t>(cpu_out->strides[static_cast<size_t>(out_d)]);
+                const float *src = in_ptr + (o * dim_sz + k) * inner;
+                for (size_t j = 0; j < inner; ++j)
+                    dst[j] += src[j];
             }
         }
-        out_ptr[target_idx] += in_ptr[i];
     }
 
     return cpu_out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_mean(int64_t dim, bool keepdim)
+IntrusivePtr<NativeTensor> NativeTensor::reduce_mean(int64_t dim, bool keepdim)
 {
     const int64_t TOTAL_DIM = -999999;
     if (dtype != ScalarType::Float32)
@@ -158,7 +171,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_mean(int64_t dim, bool keepdi
     return sum->binary_op_scalar(2, 1.0f / divisor);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
+IntrusivePtr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim)
 {
     if (!is_dense_zero_offset())
     {
@@ -172,27 +185,27 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
     const int64_t TOTAL_DIM = -999999;
     if (dim == TOTAL_DIM)
     {
-        std::vector<int64_t> out_shape =
-            keepdim ? std::vector<int64_t>(shape.size(), 1) : std::vector<int64_t>{1};
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        ShapeVec out_shape = keepdim ? ShapeVec(shape.size(), 1) : ShapeVec{1};
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
         if (device_id >= 0)
         {
-            struct
-            {
-                uint32_t num_rows;
-                uint32_t cols;
-                uint32_t op_type;
-            } pc{1, static_cast<uint32_t>(numel), 1};
+            ReductionParams pc{1, static_cast<uint32_t>(numel), 1};
 
-            VulkanPipelineManager::instance().dispatch(
-                device_id, "reduction", {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc), 1, 1, 1);
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction,
+                                                       {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
+                                                       1, 1, 1);
         }
         else
         {
             const float *in_ptr = cpu_f32();
-            float max_v = -1e30f;
+            float max_v = -std::numeric_limits<float>::infinity();
+#ifdef _OPENMP
+#pragma omp parallel for reduction(max : max_v) if (numel >= kOmpThreshold) schedule(static)
+#endif
             for (size_t i = 0; i < numel; ++i)
+            {
                 max_v = std::max(max_v, in_ptr[i]);
+            }
             out->cpu_f32()[0] = max_v;
         }
         return out;
@@ -201,7 +214,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
     if (dim < 0)
         dim += static_cast<int64_t>(shape.size());
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (size_t i = 0; i < shape.size(); ++i)
     {
         if (static_cast<int64_t>(i) == dim)
@@ -228,58 +241,73 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_max(int64_t dim, bool keepdim
             inner *= static_cast<uint32_t>(shape[i]);
         }
 
-        auto out = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+        auto out = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
 
-        struct
-        {
-            uint32_t outer;
-            uint32_t dim_size;
-            uint32_t inner;
-            uint32_t op_type;
-        } pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]), inner, 1u};
+        GenericReductionParams pc{outer, static_cast<uint32_t>(shape[static_cast<size_t>(dim)]),
+                                  inner, 1u};
 
         if (inner >= 16u && outer <= 65535u)
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_strided",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_strided,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        (inner + 31u) / 32u, outer);
         }
         else
         {
-            VulkanPipelineManager::instance().dispatch(device_id, "reduction_generic",
+            VulkanPipelineManager::instance().dispatch(device_id, KernelId::reduction_generic,
                                                        {gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                        outer * inner);
         }
         return out;
     }
 
-    auto cpu_out = std::make_shared<NativeTensor>(out_shape, -1, ScalarType::Float32);
-    cpu_out->fill_(-1e30f);
+    auto cpu_out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Float32);
     const float *in_ptr = cpu_f32();
     float *out_ptr = cpu_out->cpu_f32();
+    size_t outer = 1;
+    size_t inner = 1;
+    for (int64_t i = 0; i < dim; ++i)
+        outer *= static_cast<size_t>(shape[static_cast<size_t>(i)]);
+    const size_t dim_sz = static_cast<size_t>(shape[static_cast<size_t>(dim)]);
+    for (size_t i = static_cast<size_t>(dim) + 1; i < shape.size(); ++i)
+        inner *= static_cast<size_t>(shape[i]);
 
-    for (size_t i = 0; i < numel; ++i)
+    if (inner == 1)
     {
-        size_t rem_idx = i;
-        size_t target_idx = 0;
-        for (int d = static_cast<int>(shape.size()) - 1; d >= 0; --d)
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
         {
-            size_t c = rem_idx % static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            rem_idx /= static_cast<size_t>(shape[static_cast<size_t>(d)]);
-            if (d != dim)
+            const float *row = in_ptr + o * dim_sz;
+            float mv = -std::numeric_limits<float>::infinity();
+            for (size_t k = 0; k < dim_sz; ++k)
+                mv = std::max(mv, row[k]);
+            out_ptr[o] = mv;
+        }
+    }
+    else
+    {
+        std::fill_n(out_ptr, cpu_out->numel, -std::numeric_limits<float>::infinity());
+#ifdef _OPENMP
+#pragma omp parallel for if (numel >= kOmpThreshold) schedule(static)
+#endif
+        for (size_t o = 0; o < outer; ++o)
+        {
+            float *dst = out_ptr + o * inner;
+            for (size_t k = 0; k < dim_sz; ++k)
             {
-                int out_d = (d < dim) ? d : (keepdim ? d : d - 1);
-                target_idx += c * static_cast<size_t>(cpu_out->strides[static_cast<size_t>(out_d)]);
+                const float *src = in_ptr + (o * dim_sz + k) * inner;
+                for (size_t j = 0; j < inner; ++j)
+                    dst[j] = std::max(dst[j], src[j]);
             }
         }
-        out_ptr[target_idx] = std::max(out_ptr[target_idx], in_ptr[i]);
     }
 
     return cpu_out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keepdim,
-                                                          bool is_min) const
+IntrusivePtr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keepdim, bool is_min) const
 {
     if (dim == -999999)
     {
@@ -287,7 +315,7 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
         auto res = flat->argmax_argmin(0, false, is_min);
         if (keepdim)
         {
-            std::vector<int64_t> kd(shape.size(), 1);
+            ShapeVec kd(shape.size(), 1);
             return res->reshape_view(kd);
         }
         return res;
@@ -304,7 +332,7 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
     for (int64_t d = nd + 1; d < ndim; ++d)
         inner *= static_cast<uint32_t>(cont->shape[d]);
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (int64_t d = 0; d < ndim; ++d)
     {
         if (d == nd)
@@ -321,7 +349,7 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
     const uint32_t total_slices = outer * inner;
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, -1, ScalarType::Int64);
+        auto out = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Int64);
         int64_t *o_ptr = reinterpret_cast<int64_t *>(out->cpu_raw_ptr());
         const uint8_t *i_raw = cont->cpu_raw_ptr();
         for (uint32_t s = 0; s < total_slices; ++s)
@@ -346,33 +374,23 @@ std::shared_ptr<NativeTensor> NativeTensor::argmax_argmin(int64_t dim, bool keep
     }
 
     auto x_f = (cont->dtype == ScalarType::Float32) ? cont : cont->cast(ScalarType::Float32);
-    auto idx_i32 = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Int32);
+    auto idx_i32 = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Int32);
     if (total_slices > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices, dim_sz,
-             inner,        is_min ? 1u : 0u,
-             1u,           static_cast<uint32_t>(x_f->storage_offset),
-             1u,           0u};
+        ScanSortParams pc{total_slices, dim_sz,
+                          inner,        is_min ? 1u : 0u,
+                          1u,           static_cast<uint32_t>(x_f->storage_offset),
+                          1u,           0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "argmax_argmin_kernel",
+            device_id, KernelId::argmax_argmin_kernel,
             {x_f->gpu_buf(), idx_i32->gpu_buf(), idx_i32->gpu_buf()}, &pc, sizeof(pc),
             total_slices);
     }
     return idx_i32->cast(ScalarType::Int64);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, bool keepdim,
-                                                                uint32_t mode) const
+IntrusivePtr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, bool keepdim,
+                                                             uint32_t mode) const
 {
     if (dim == -999999)
     {
@@ -380,7 +398,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
         auto res = flat->reduce_prod_all_any(0, false, mode);
         if (keepdim)
         {
-            std::vector<int64_t> kd(shape.size(), 1);
+            ShapeVec kd(shape.size(), 1);
             return res->reshape_view(kd);
         }
         return res;
@@ -397,7 +415,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
     for (int64_t d = nd + 1; d < ndim; ++d)
         inner *= static_cast<uint32_t>(cont->shape[d]);
 
-    std::vector<int64_t> out_shape;
+    ShapeVec out_shape;
     for (int64_t d = 0; d < ndim; ++d)
     {
         if (d == nd)
@@ -416,7 +434,7 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, -1, target_dt);
+        auto out = make_intrusive<NativeTensor>(out_shape, -1, target_dt);
         const uint8_t *i_raw = cont->cpu_raw_ptr();
         uint8_t *o_raw = out->cpu_raw_ptr();
         for (uint32_t s = 0; s < total_slices; ++s)
@@ -447,24 +465,15 @@ std::shared_ptr<NativeTensor> NativeTensor::reduce_prod_all_any(int64_t dim, boo
     }
 
     auto x_f = (cont->dtype == ScalarType::Float32) ? cont : cont->cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (total_slices > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices, dim_sz, inner, mode, 1u, static_cast<uint32_t>(x_f->storage_offset),
-             1u,           0u};
+        ScanSortParams pc{total_slices, dim_sz, inner,
+                          mode,         1u,     static_cast<uint32_t>(x_f->storage_offset),
+                          1u,           0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "prod_all_any_kernel", {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()},
-            &pc, sizeof(pc), total_slices);
+            device_id, KernelId::prod_all_any_kernel,
+            {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), total_slices);
     }
     return (target_dt == ScalarType::Float32) ? out_f : out_f->cast(target_dt);
 }

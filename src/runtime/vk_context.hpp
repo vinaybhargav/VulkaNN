@@ -1,12 +1,18 @@
 #pragma once
 
+#include "core/intrusive_ptr.hpp"
+#include "vk_debug.hpp"
+#include "vk_pipeline.hpp"
+#include <array>
 #include <atomic>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <vulkan/vulkan.h>
 
@@ -15,6 +21,12 @@ namespace vulkann
 
 class VulkanBuffer;
 class VulkanGraph;
+struct DeviceMemoryPool;
+
+struct DeviceMemoryPoolDeleter
+{
+    void operator()(DeviceMemoryPool *ptr) const noexcept;
+};
 
 struct CooperativeMatrixConfig
 {
@@ -63,6 +75,7 @@ struct DeviceInfo
     VkDeviceSize total_memory;
     bool is_discrete;
     bool has_cooperative_matrix = false;
+    bool has_buffer_device_address = false;
     std::vector<CooperativeMatrixConfig> cooperative_matrix_configs;
     DeviceCapabilities capabilities;
 };
@@ -101,7 +114,27 @@ class VulkanDeviceContext
     bool has_cooperative_matrix = false;
     bool has_push_descriptor = false;
     PFN_vkCmdPushDescriptorSetKHR cmd_push_descriptor_set = nullptr;
+    bool has_buffer_device_address = false;
+    PFN_vkGetBufferDeviceAddress get_buffer_device_address = nullptr;
+    bool has_device_fault = false;
+    PFN_vkGetDeviceFaultInfoEXT get_device_fault_info = nullptr;
     std::vector<CooperativeMatrixConfig> cooperative_matrix_configs;
+    std::unique_ptr<DeviceMemoryPool, DeviceMemoryPoolDeleter> memory_pool;
+
+    // Per-device lock-free pipeline table, JIT pipeline cache, cache, dummy zero buffer, and crash
+    // breadcrumbs
+    std::array<OncePipelineSlot, kNumKernels> pipelines{};
+    std::mutex jit_pipeline_mutex;
+    std::unordered_map<uint64_t, PipelineRecord> jit_pipelines;
+    std::mutex pipeline_cache_mutex;
+    VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
+    bool pipeline_cache_dirty = false;
+    VkBuffer dummy_buffer = VK_NULL_HANDLE;
+    VkDeviceMemory dummy_memory = VK_NULL_HANDLE;
+    VkBuffer anomaly_buffer = VK_NULL_HANDLE;
+    VkDeviceMemory anomaly_memory = VK_NULL_HANDLE;
+    uint32_t *anomaly_mapped = nullptr;
+    BreadcrumbRing breadcrumbs;
 
     VulkanDeviceContext(uint32_t id, VkPhysicalDevice pdev);
     ~VulkanDeviceContext();
@@ -164,8 +197,7 @@ class VulkanDeviceContext
     //
     // Templated rather than std::function so the hot path does not allocate.
     template <typename Recorder>
-    void record_dispatch(Recorder &&recorder,
-                         const std::vector<std::shared_ptr<VulkanBuffer>> &buffers = {})
+    void record_dispatch(Recorder &&recorder, std::span<VulkanBuffer *const> buffers = {})
     {
         std::lock_guard<std::mutex> lock(submit_mutex);
 
@@ -202,8 +234,8 @@ class VulkanDeviceContext
     // flushing or waiting on the host.
     void record_copy(VkBuffer src, VkBuffer dst, VkDeviceSize size_bytes,
                      VkDeviceSize src_offset = 0, VkDeviceSize dst_offset = 0,
-                     std::shared_ptr<VulkanBuffer> src_keep = nullptr,
-                     std::shared_ptr<VulkanBuffer> dst_keep = nullptr);
+                     IntrusivePtr<VulkanBuffer> src_keep = nullptr,
+                     IntrusivePtr<VulkanBuffer> dst_keep = nullptr);
 
     // Submits the open batch without waiting. Called automatically when a batch
     // fills or when anything needs to read results back.
@@ -221,6 +253,9 @@ class VulkanDeviceContext
     {
         synchronize();
     }
+
+    std::vector<BreadcrumbEntry> recent_breadcrumbs() const;
+    std::string format_device_lost_diagnostics(VkResult err) const;
 
     uint64_t submitted_batches() const
     {
@@ -243,7 +278,7 @@ class VulkanDeviceContext
         VkCommandBuffer cmd = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         bool in_use = false;
-        std::vector<std::shared_ptr<VulkanBuffer>> pending_buffers;
+        std::vector<IntrusivePtr<VulkanBuffer>> pending_buffers;
     };
 
     mutable std::mutex submit_mutex;
@@ -263,12 +298,12 @@ class VulkanDeviceContext
     void open_batch_locked();
     void flush_locked();
     void synchronize_locked();
-    void finish_dispatch_locked(const std::vector<std::shared_ptr<VulkanBuffer>> &buffers);
+    void finish_dispatch_locked(std::span<VulkanBuffer *const> buffers);
     static void add_compute_barrier(VkCommandBuffer cmd);
 
     VkCommandBuffer active_graph_cmd() const;
     void finish_graph_dispatch(const DescriptorAllocation &descriptor,
-                               const std::vector<std::shared_ptr<VulkanBuffer>> &buffers);
+                               std::span<VulkanBuffer *const> buffers);
 };
 
 class VulkanManager
@@ -283,6 +318,22 @@ class VulkanManager
     ~VulkanManager();
 
   public:
+    template <typename Fn> void for_each_active_device(Fn &&fn)
+    {
+        std::vector<std::shared_ptr<VulkanDeviceContext>> devices;
+        {
+            std::lock_guard<std::mutex> lock(manager_mutex);
+            devices = active_devices;
+        }
+        for (auto &dev : devices)
+        {
+            if (dev)
+            {
+                fn(*dev);
+            }
+        }
+    }
+
     static VulkanManager &instance_ref();
 
     VkInstance get_instance() const

@@ -10,15 +10,7 @@
 //
 // Input shape: [B, H, S, D] (or [B, S, H, D] when seq_dim == 1), cos/sin shape: [S, D/2] or [S, D].
 
-struct RoPEParams {
-    uint total_pairs; // B * H * S * (D / 2)
-    uint H;
-    uint S;
-    uint half_D;      // D / 2
-    uint cos_stride_s; // half_D if cos is [S, D/2], or D if cos is [S, D]
-    uint seq_dim;     // 2 for [B, H, S, D], 1 for [B, S, H, D]
-    uint is_backward; // 0 = forward, 1 = backward
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> ropeIn;
 [[vk::binding(1, 0)]] StructuredBuffer<float> ropeCos;

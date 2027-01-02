@@ -60,7 +60,7 @@ class VulkanGraph
     uint32_t dispatches = 0;
 
     std::vector<DescriptorAllocation> owned_descriptors;
-    std::vector<std::shared_ptr<VulkanBuffer>> pinned_buffers;
+    std::vector<IntrusivePtr<VulkanBuffer>> pinned_buffers;
 };
 
 } // namespace vulkann

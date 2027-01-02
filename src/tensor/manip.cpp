@@ -3,9 +3,8 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor>
-NativeTensor::cat_dim0(const std::vector<std::shared_ptr<NativeTensor>> &tensors,
-                       int target_device_id)
+IntrusivePtr<NativeTensor>
+NativeTensor::cat_dim0(const std::vector<IntrusivePtr<NativeTensor>> &tensors, int target_device_id)
 {
     if (tensors.empty())
     {
@@ -36,9 +35,9 @@ NativeTensor::cat_dim0(const std::vector<std::shared_ptr<NativeTensor>> &tensors
         total_dim0 += t->shape[0];
     }
 
-    std::vector<int64_t> out_shape = first->shape;
+    ShapeVec out_shape = first->shape;
     out_shape[0] = total_dim0;
-    auto out = std::make_shared<NativeTensor>(out_shape, target_device_id, out_dt);
+    auto out = make_intrusive<NativeTensor>(out_shape, target_device_id, out_dt);
 
     const size_t elem_sz = element_size(out_dt);
     size_t offset_elems = 0;
@@ -85,9 +84,8 @@ NativeTensor::cat_dim0(const std::vector<std::shared_ptr<NativeTensor>> &tensors
     return out;
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::cat(const std::vector<std::shared_ptr<NativeTensor>> &tensors, int64_t dim,
-                  int target_device_id)
+IntrusivePtr<NativeTensor> NativeTensor::cat(const std::vector<IntrusivePtr<NativeTensor>> &tensors,
+                                             int64_t dim, int target_device_id)
 {
     if (tensors.empty())
     {
@@ -118,7 +116,7 @@ NativeTensor::cat(const std::vector<std::shared_ptr<NativeTensor>> &tensors, int
     }
 
     ScalarType out_dt = tensors[0]->dtype;
-    std::vector<int64_t> out_shape = tensors[0]->shape;
+    ShapeVec out_shape = tensors[0]->shape;
     out_shape[nd] = 0;
     for (size_t i = 0; i < tensors.size(); ++i)
     {
@@ -137,7 +135,7 @@ NativeTensor::cat(const std::vector<std::shared_ptr<NativeTensor>> &tensors, int
         out_dt = promote_dtype(out_dt, tensors[i]->dtype);
     }
     (void)0;
-    auto out = std::make_shared<NativeTensor>(out_shape, target_device_id, out_dt);
+    auto out = make_intrusive<NativeTensor>(out_shape, target_device_id, out_dt);
     if (out->numel == 0)
         return out;
 
@@ -186,17 +184,7 @@ NativeTensor::cat(const std::vector<std::shared_ptr<NativeTensor>> &tensors, int
         if (t->numel == 0)
             continue;
 
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t elem_bytes;
-            uint32_t src_offset;
-            uint32_t dst_offset;
-            uint32_t src_shape[6];
-            uint32_t src_stride[6];
-            uint32_t dst_stride[6];
-        } pc{};
+        SliceCopyParams pc{};
         pc.total_elements = static_cast<uint32_t>(t->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.elem_bytes = eb;
@@ -209,7 +197,7 @@ NativeTensor::cat(const std::vector<std::shared_ptr<NativeTensor>> &tensors, int
             pc.dst_stride[d] = static_cast<uint32_t>(out->strides[d]);
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(target_device_id, "copy_into_slice",
+        VulkanPipelineManager::instance().dispatch(target_device_id, KernelId::copy_into_slice,
                                                    {t->gpu_buf(), out->gpu_buf()}, &pc, sizeof(pc),
                                                    groups);
         dim_off += t->shape[nd];
@@ -217,16 +205,16 @@ NativeTensor::cat(const std::vector<std::shared_ptr<NativeTensor>> &tensors, int
     return out;
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::pad_nd(const std::vector<int64_t> &pad_before,
-                                                   const std::vector<int64_t> &pad_after,
-                                                   uint32_t mode, float pad_value) const
+IntrusivePtr<NativeTensor> NativeTensor::pad_nd(const ShapeVec &pad_before,
+                                                const ShapeVec &pad_after, uint32_t mode,
+                                                float pad_value) const
 {
     const size_t ndim = shape.size();
     if (ndim > 6 || pad_before.size() != ndim || pad_after.size() != ndim)
     {
         throw std::runtime_error("pad_nd: invalid pad vector size or ndim > 6");
     }
-    std::vector<int64_t> out_shape(ndim);
+    ShapeVec out_shape(ndim);
     for (size_t d = 0; d < ndim; ++d)
     {
         out_shape[d] = shape[d] + pad_before[d] + pad_after[d];
@@ -238,7 +226,7 @@ std::shared_ptr<NativeTensor> NativeTensor::pad_nd(const std::vector<int64_t> &p
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(out_shape, -1, dtype);
         if (out->numel == 0)
             return out;
         const uint8_t *in_raw = cpu_raw_ptr();
@@ -286,21 +274,10 @@ std::shared_ptr<NativeTensor> NativeTensor::pad_nd(const std::vector<int64_t> &p
     }
 
     auto x_f = (dtype == ScalarType::Float32) ? shared_from_this() : cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t mode;
-            float pad_value;
-            uint32_t src_offset;
-            uint32_t in_shape[6];
-            uint32_t out_shape[6];
-            uint32_t in_stride[6];
-            uint32_t pad_before[6];
-        } pc{};
+        PadParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.mode = mode;
@@ -314,16 +291,16 @@ std::shared_ptr<NativeTensor> NativeTensor::pad_nd(const std::vector<int64_t> &p
             pc.pad_before[d] = static_cast<uint32_t>(pad_before[d]);
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(device_id, "pad_nd_kernel",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::pad_nd_kernel,
                                                    {x_f->gpu_buf(), out_f->gpu_buf()}, &pc,
                                                    sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::pad_nd_backward(const std::vector<int64_t> &in_shape,
-                                                            const std::vector<int64_t> &pad_before,
-                                                            uint32_t mode) const
+IntrusivePtr<NativeTensor> NativeTensor::pad_nd_backward(const ShapeVec &in_shape,
+                                                         const ShapeVec &pad_before,
+                                                         uint32_t mode) const
 {
     const size_t ndim = shape.size();
     if (ndim > 6 || in_shape.size() != ndim || pad_before.size() != ndim)
@@ -332,7 +309,7 @@ std::shared_ptr<NativeTensor> NativeTensor::pad_nd_backward(const std::vector<in
     }
     if (device_id == -1)
     {
-        auto grad_in = std::make_shared<NativeTensor>(in_shape, -1, dtype);
+        auto grad_in = make_intrusive<NativeTensor>(in_shape, -1, dtype);
         grad_in->zero_();
         if (numel == 0)
             return grad_in;
@@ -384,24 +361,12 @@ std::shared_ptr<NativeTensor> NativeTensor::pad_nd_backward(const std::vector<in
         return grad_in;
     }
 
-    auto gout_f = (dtype == ScalarType::Float32) ? force_contiguous()
-                                                 : cast(ScalarType::Float32)->force_contiguous();
-    auto gin_f = std::make_shared<NativeTensor>(in_shape, device_id, ScalarType::Float32);
+    auto gout_f = prepare_f32_dense(intrusive_from_this());
+    auto gin_f = make_intrusive<NativeTensor>(in_shape, device_id, ScalarType::Float32);
     gin_f->zero_();
     if (gout_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t mode;
-            float pad_value;
-            uint32_t src_offset;
-            uint32_t in_shape[6];
-            uint32_t out_shape[6];
-            uint32_t in_stride[6];
-            uint32_t pad_before[6];
-        } pc{};
+        PadParams pc{};
         pc.total_elements = static_cast<uint32_t>(gout_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.mode = mode;
@@ -414,14 +379,14 @@ std::shared_ptr<NativeTensor> NativeTensor::pad_nd_backward(const std::vector<in
             pc.pad_before[d] = static_cast<uint32_t>(pad_before[d]);
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(device_id, "pad_nd_backward_kernel",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::pad_nd_backward_kernel,
                                                    {gout_f->gpu_buf(), gin_f->gpu_buf()}, &pc,
                                                    sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? gin_f : gin_f->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::tril_triu(bool is_upper, int64_t diagonal) const
+IntrusivePtr<NativeTensor> NativeTensor::tril_triu(bool is_upper, int64_t diagonal) const
 {
     const size_t ndim = shape.size();
     if (ndim < 2 || ndim > 6)
@@ -430,7 +395,7 @@ std::shared_ptr<NativeTensor> NativeTensor::tril_triu(bool is_upper, int64_t dia
     }
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(shape, -1, dtype);
         if (out->numel == 0)
             return out;
         const uint8_t *in_raw = cpu_raw_ptr();
@@ -462,20 +427,10 @@ std::shared_ptr<NativeTensor> NativeTensor::tril_triu(bool is_upper, int64_t dia
     }
 
     auto x_f = (dtype == ScalarType::Float32) ? shared_from_this() : cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t mode;
-            int32_t param;
-            uint32_t src_offset;
-            uint32_t shape[6];
-            uint32_t src_stride[6];
-            int32_t shifts[6];
-        } pc{};
+        TriFlipRollParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.mode = is_upper ? 1u : 0u;
@@ -487,14 +442,14 @@ std::shared_ptr<NativeTensor> NativeTensor::tril_triu(bool is_upper, int64_t dia
             pc.src_stride[d] = static_cast<uint32_t>(x_f->strides[d]);
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(device_id, "tril_triu_kernel",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::tril_triu_kernel,
                                                    {x_f->gpu_buf(), out_f->gpu_buf()}, &pc,
                                                    sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::flip(const std::vector<int64_t> &dims) const
+IntrusivePtr<NativeTensor> NativeTensor::flip(const ShapeVec &dims) const
 {
     const size_t ndim = shape.size();
     if (ndim > 6)
@@ -507,7 +462,7 @@ std::shared_ptr<NativeTensor> NativeTensor::flip(const std::vector<int64_t> &dim
     }
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(shape, -1, dtype);
         if (out->numel == 0)
             return out;
         const uint8_t *in_raw = cpu_raw_ptr();
@@ -534,20 +489,10 @@ std::shared_ptr<NativeTensor> NativeTensor::flip(const std::vector<int64_t> &dim
     }
 
     auto x_f = (dtype == ScalarType::Float32) ? shared_from_this() : cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t mode;
-            int32_t param;
-            uint32_t src_offset;
-            uint32_t shape[6];
-            uint32_t src_stride[6];
-            int32_t shifts[6];
-        } pc{};
+        TriFlipRollParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.mode = 2u;
@@ -559,15 +504,14 @@ std::shared_ptr<NativeTensor> NativeTensor::flip(const std::vector<int64_t> &dim
             pc.src_stride[d] = static_cast<uint32_t>(x_f->strides[d]);
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(device_id, "flip_roll_kernel",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::flip_roll_kernel,
                                                    {x_f->gpu_buf(), out_f->gpu_buf()}, &pc,
                                                    sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::roll(const std::vector<int64_t> &shifts,
-                                                 const std::vector<int64_t> &dims) const
+IntrusivePtr<NativeTensor> NativeTensor::roll(const ShapeVec &shifts, const ShapeVec &dims) const
 {
     const size_t ndim = shape.size();
     if (ndim > 6 || shifts.size() != dims.size())
@@ -582,7 +526,7 @@ std::shared_ptr<NativeTensor> NativeTensor::roll(const std::vector<int64_t> &shi
     }
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(shape, -1, dtype);
         if (out->numel == 0)
             return out;
         const uint8_t *in_raw = cpu_raw_ptr();
@@ -607,20 +551,10 @@ std::shared_ptr<NativeTensor> NativeTensor::roll(const std::vector<int64_t> &shi
     }
 
     auto x_f = (dtype == ScalarType::Float32) ? shared_from_this() : cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t mode;
-            int32_t param;
-            uint32_t src_offset;
-            uint32_t shape[6];
-            uint32_t src_stride[6];
-            int32_t shifts[6];
-        } pc{};
+        TriFlipRollParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.mode = 3u;
@@ -632,7 +566,7 @@ std::shared_ptr<NativeTensor> NativeTensor::roll(const std::vector<int64_t> &shi
             pc.shifts[d] = dim_shifts[d];
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
-        VulkanPipelineManager::instance().dispatch(device_id, "flip_roll_kernel",
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::flip_roll_kernel,
                                                    {x_f->gpu_buf(), out_f->gpu_buf()}, &pc,
                                                    sizeof(pc), groups);
     }

@@ -2,9 +2,11 @@
 VulkaNN Data Loading Utilities (vulkann.utils.data)
 """
 
-import numpy as np
-from typing import Iterator, Tuple, Optional, Union
-from ..tensor import Tensor, Device
+import random
+from collections.abc import Iterator
+from typing import Any
+
+from ..tensor import Device, Tensor
 
 
 class Dataset:
@@ -18,9 +20,7 @@ class Dataset:
 class TensorDataset(Dataset):
     """Dataset wrapping one or more Tensors or NumPy arrays along dimension 0."""
 
-    def __init__(
-        self, *tensors: Union[Tensor, np.ndarray], device: Optional[Union[str, Device]] = None
-    ):
+    def __init__(self, *tensors: Tensor | Any, device: str | Device | None = None):
         if not tensors:
             raise ValueError("TensorDataset requires at least one tensor or array")
         converted = []
@@ -28,7 +28,7 @@ class TensorDataset(Dataset):
             if isinstance(t, Tensor):
                 converted.append(t.to(device) if device is not None else t)
             else:
-                converted.append(Tensor(np.asarray(t), device=device))
+                converted.append(Tensor(t, device=device))
         first_len = converted[0].shape[0]
         if not all(t.shape[0] == first_len for t in converted):
             raise ValueError("Size mismatch between tensors along dimension 0")
@@ -55,7 +55,7 @@ class DataLoader:
         batch_size: int = 1,
         shuffle: bool = False,
         drop_last: bool = False,
-        device: Optional[Union[str, Device]] = None,
+        device: str | Device | None = None,
     ):
         if batch_size <= 0:
             raise ValueError(f"batch_size must be positive, got {batch_size}")
@@ -82,7 +82,7 @@ class DataLoader:
             return [self._move(x) for x in batch]
         return batch
 
-    def __iter__(self) -> Iterator[Union[Tensor, Tuple[Tensor, ...]]]:
+    def __iter__(self) -> Iterator[Tensor | tuple[Tensor, ...]]:
         import vulkann
 
         n = len(self.dataset)
@@ -96,9 +96,9 @@ class DataLoader:
                 yield self._move(batch)
             return
 
-        indices = np.arange(n, dtype=np.int64)
+        indices = list(range(n))
         if self.shuffle:
-            np.random.shuffle(indices)
+            random.shuffle(indices)
 
         if isinstance(self.dataset, TensorDataset):
             first_dev = self.dataset.tensors[0].device

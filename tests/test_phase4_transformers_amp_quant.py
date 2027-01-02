@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 import vulkann as torch
+from test_settings import PREFERRED_VK_DEVICE as VK_DEV
 import vulkann.nn as nn
 import vulkann.nn.functional as F
 import vulkann.optim as optim
@@ -321,7 +322,7 @@ def test_phase4_ease_of_use_ergonomics():
 
         # 2. Actionable error message on device mismatch
         if torch.vulkan.device_count() > 0:
-            t_gpu = torch.randn(4, 8, device="vk:0")
+            t_gpu = torch.randn(4, 8, device=VK_DEV)
             with pytest.raises(RuntimeError, match="Call tensor.to"):
                 _ = m_cpu(t_gpu)
 
@@ -338,7 +339,7 @@ def test_phase4_ease_of_use_ergonomics():
         np.testing.assert_allclose(q_mlp(x_test).numpy(), mlp(x_test).numpy(), rtol=0.2, atol=0.2)
 
         # 4. DataLoader + MultiGPU(['all']) zero-boilerplate training loop
-        dev_target = "vk:0" if torch.vulkan.device_count() > 0 else "cpu"
+        dev_target = VK_DEV
         X_data = torch.randn(32, 16, device=dev_target)
         Y_data = torch.randint(0, 4, (32,), device=dev_target)
         dataset = TensorDataset(X_data, Y_data)

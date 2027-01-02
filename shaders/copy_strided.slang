@@ -2,14 +2,7 @@
 // Uses 32-bit word stores on dataOut so 1-byte and 2-byte outputs are completely race-free
 // and require no 8-bit/16-bit storage extensions.
 
-struct CopyStridedParams {
-    uint total_elements;
-    uint ndim;
-    uint src_offset;
-    uint elem_bytes;
-    uint shape[6];
-    uint src_stride[6];
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] CopyStridedParams pc;
 

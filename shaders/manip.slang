@@ -1,39 +1,7 @@
 // Tensor Manipulation Kernels: Multi-axis cat (copy_into_slice),
 // N-D padding (constant/reflect/replicate + backward), tril/triu, flip, roll.
 
-struct SliceCopyParams {
-    uint total_elements;
-    uint ndim;
-    uint elem_bytes;
-    uint src_offset;
-    uint dst_offset;
-    uint src_shape[6];
-    uint src_stride[6];
-    uint dst_stride[6];
-};
-
-struct PadParams {
-    uint total_elements;
-    uint ndim;
-    uint mode;       // 0 = constant, 1 = reflect, 2 = replicate
-    float pad_value;
-    uint src_offset;
-    uint in_shape[6];
-    uint out_shape[6];
-    uint in_stride[6];
-    uint pad_before[6];
-};
-
-struct TriFlipRollParams {
-    uint total_elements;
-    uint ndim;
-    uint mode;       // 0 = tril, 1 = triu, 2 = flip, 3 = roll
-    int param;       // diagonal for tril/triu, flip_mask for flip
-    uint src_offset;
-    uint shape[6];
-    uint src_stride[6];
-    int shifts[6];
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<uint> mSrc;
 [[vk::binding(1, 0)]] RWStructuredBuffer<uint> mDst;

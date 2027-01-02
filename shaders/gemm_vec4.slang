@@ -1,25 +1,7 @@
 // Vectorized 128x64x16 and 128x128x16 FP32 SGEMM using 128-bit (float4) global loads and stores.
 // Requires strideA_k == 1, strideB_n == 1, and M, N, K, offsetA, offsetB, offsetC divisible by 4.
 
-struct GemmParams {
-    uint M;
-    uint N;
-    uint K;
-    uint batch_count;
-    uint strideA_b;
-    uint strideA_m;
-    uint strideA_k;
-    uint strideB_b;
-    uint strideB_k;
-    uint strideB_n;
-    uint strideC_b;
-    uint strideC_m;
-    uint strideC_n;
-    uint has_bias;
-    uint offsetA;
-    uint offsetB;
-    uint offsetC;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] GemmParams pc;
 

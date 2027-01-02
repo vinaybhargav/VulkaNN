@@ -11,18 +11,7 @@
 //   v = b2*v + (1-b2)*g*g
 //   p -= (lr / bias_c1) * m / (sqrt(v / bias_c2) + eps)
 
-struct AdamParams {
-    uint numel;
-    uint groups_x;     // workgroups along x, to linearise a 2-D dispatch
-    float lr;
-    float beta1;
-    float beta2;
-    float eps;
-    float weight_decay;
-    uint decoupled;
-    float bias_c1;     // 1 - beta1^t
-    float bias_c2;     // 1 - beta2^t
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] ConstantBuffer<AdamParams> pc;
 

@@ -11,7 +11,7 @@ import pytest
 import vulkann as torch
 import vulkann.nn as nn
 
-DEVICES = ["cpu"] + (["vk:0"] if torch.vulkan.device_count() > 0 else [])
+from test_settings import PREFERRED_VK_DEVICE as VK_DEV, SINGLE_GPU_PARITY_DEVICES as DEVICES
 
 
 def _rand(shape, seed=0):
@@ -53,8 +53,8 @@ def test_unary_ops_cpu_matches_gpu(name):
     x_np = np.array([0.4, 0.9, 1.7, 2.5], np.float32)
     cpu = getattr(torch.tensor(x_np, device="cpu"), name)().numpy()
 
-    if "vk:0" in DEVICES:
-        gpu = getattr(torch.tensor(x_np, device="vk:0"), name)().numpy()
+    if VK_DEV in DEVICES:
+        gpu = getattr(torch.tensor(x_np, device=VK_DEV), name)().numpy()
         np.testing.assert_allclose(cpu, gpu, rtol=1e-4, atol=1e-5)
 
     # Independent references for the two ops that used to be no-ops.
@@ -217,9 +217,9 @@ def test_conv2d_cpu_gradients_match_gpu():
     assert np.abs(gx).sum() > 0.0, "CPU conv input gradient must not be all zeros"
     assert np.abs(gw).sum() > 0.0, "CPU conv weight gradient must not be all zeros"
 
-    if "vk:0" in grads:
-        np.testing.assert_allclose(gx, grads["vk:0"][0], rtol=1e-4, atol=1e-4)
-        np.testing.assert_allclose(gw, grads["vk:0"][1], rtol=1e-4, atol=1e-4)
+    if VK_DEV in grads:
+        np.testing.assert_allclose(gx, grads[VK_DEV][0], rtol=1e-4, atol=1e-4)
+        np.testing.assert_allclose(gw, grads[VK_DEV][1], rtol=1e-4, atol=1e-4)
 
 
 # ----------------------------------------------------------------- layernorm

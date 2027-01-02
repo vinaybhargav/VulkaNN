@@ -18,49 +18,52 @@ option(VULKANN_WERROR "Treat compiler warnings as errors" OFF)
 option(VULKANN_DEV_COPY_ARTIFACTS
        "Copy the built extension and shaders into the source tree (in-place development)"
        ON)
+set(VULKANN_WARNING_FLAGS)
 if(MSVC)
-    add_compile_options(/W4 /permissive-)
+    list(APPEND VULKANN_WARNING_FLAGS /W4 /permissive-)
     if(VULKANN_WERROR)
-        add_compile_options(/WX)
+        list(APPEND VULKANN_WARNING_FLAGS /WX)
     endif()
 else()
-    add_compile_options(-Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wcast-qual)
+    list(APPEND VULKANN_WARNING_FLAGS
+         -Wall -Wextra -Wpedantic -Wshadow -Wnon-virtual-dtor -Wcast-qual)
     if(VULKANN_WERROR)
-        add_compile_options(-Werror)
+        list(APPEND VULKANN_WARNING_FLAGS -Werror)
     endif()
 endif()
 
 # Vulkan Headers and Library
 include_directories(SYSTEM third_party/vulkan-headers/include)
 include_directories(src)
+include_directories(shaders)
 
 find_library(VULKAN_LIB vulkan PATHS /usr/lib /usr/local/lib)
 if (NOT VULKAN_LIB)
     message(FATAL_ERROR "libvulkan.so not found!")
 endif()
 
-# Python and pybind11
+# Python and nanobind
 #
 # No hardcoded interpreter path: the interpreter is whatever the build frontend
 # (pip / scikit-build-core) or the user passes via -DPython_EXECUTABLE=...
-find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
+find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Module)
 
-# pybind11 ships its CMake config inside the Python package. A pip/scikit-build
+# nanobind ships its CMake config inside the Python package. A pip/scikit-build
 # driven build already has it on CMAKE_PREFIX_PATH; a plain `cmake -S . -B build`
 # does not, so ask the selected interpreter where it lives.
-if(NOT pybind11_DIR)
+if(NOT nanobind_DIR)
     execute_process(
-        COMMAND "${Python_EXECUTABLE}" -m pybind11 --cmakedir
-        OUTPUT_VARIABLE _pybind11_cmakedir
+        COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+        OUTPUT_VARIABLE _nanobind_cmakedir
         OUTPUT_STRIP_TRAILING_WHITESPACE
-        RESULT_VARIABLE _pybind11_rc
+        RESULT_VARIABLE _nanobind_rc
         ERROR_QUIET)
-    if(_pybind11_rc EQUAL 0 AND _pybind11_cmakedir)
-        list(APPEND CMAKE_PREFIX_PATH "${_pybind11_cmakedir}")
+    if(_nanobind_rc EQUAL 0 AND _nanobind_cmakedir)
+        list(APPEND CMAKE_PREFIX_PATH "${_nanobind_cmakedir}")
     endif()
 endif()
 
-find_package(pybind11 CONFIG REQUIRED)
+find_package(nanobind CONFIG REQUIRED)
 
 # ----------------------------------------------------------------------------
 # Compute shaders: .slang -> .spv at build time
@@ -168,6 +171,7 @@ set(SLANG_KERNELS
     gemm_quant:gemm_quant_kernel
     gemm_quant:quantize_pack_weights
     gemm_quant:amp_unscale_check
+    check_numerics:check_numerics
 )
 
 macro(vulkann_add_slang_autodiff_shader SLANG_FILE FWD_ENTRY BWD_ENTRY)
@@ -189,7 +193,7 @@ foreach(kernel ${SLANG_KERNELS})
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${SHADER_OUTPUT_DIR}"
         COMMAND "${SLANGC}" "${src}" -target spirv -profile spirv_1_5
                 -Wno-41012 -Wno-41017 -entry "${entry}" -O3 -o "${spv}"
-        DEPENDS "${src}"
+        DEPENDS "${src}" "${SHADER_SOURCE_DIR}/kernel_params.h"
         COMMENT "Compiling Slang kernel ${slang_file}.slang:${entry}"
         VERBATIM)
     list(APPEND SPV_OUTPUTS "${spv}")
@@ -200,6 +204,8 @@ add_custom_target(vulkann_shaders ALL DEPENDS ${SPV_OUTPUTS})
 # ----------------------------------------------------------------------------
 # Extension module
 set(SOURCES
+    src/autograd/engine.cpp
+    src/compiler/slang_jit.cpp
     src/runtime/vk_context.cpp
     src/runtime/vk_graph.cpp
     src/runtime/vk_memory.cpp
@@ -221,8 +227,16 @@ set(SOURCES
     src/bindings.cpp
 )
 
-pybind11_add_module(_vulkann_backend ${SOURCES})
-target_link_libraries(_vulkann_backend PRIVATE ${VULKAN_LIB})
+find_path(SLANG_INCLUDE_DIR slang.h REQUIRED PATHS /usr/local/include /usr/include PATH_SUFFIXES shader-slang)
+find_library(SLANG_COMPILER_LIB slang-compiler REQUIRED PATHS /usr/local/lib /usr/lib)
+nanobind_add_module(_vulkann_backend NB_STATIC NOMINSIZE NB_SUPPRESS_WARNINGS ${SOURCES})
+target_include_directories(_vulkann_backend SYSTEM PRIVATE ${SLANG_INCLUDE_DIR})
+target_compile_options(_vulkann_backend PRIVATE ${VULKANN_WARNING_FLAGS})
+target_link_libraries(_vulkann_backend PRIVATE ${VULKAN_LIB} ${SLANG_COMPILER_LIB})
+find_package(OpenMP)
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(_vulkann_backend PRIVATE OpenMP::OpenMP_CXX)
+endif()
 add_dependencies(_vulkann_backend vulkann_shaders)
 
 # ----------------------------------------------------------------------------

@@ -3,9 +3,9 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::where_op(const std::shared_ptr<NativeTensor> &cond,
-                                                     const std::shared_ptr<NativeTensor> &a,
-                                                     const std::shared_ptr<NativeTensor> &b)
+IntrusivePtr<NativeTensor> NativeTensor::where_op(const IntrusivePtr<NativeTensor> &cond,
+                                                  const IntrusivePtr<NativeTensor> &a,
+                                                  const IntrusivePtr<NativeTensor> &b)
 {
     if (cond->device_id != a->device_id || a->device_id != b->device_id)
     {
@@ -17,7 +17,7 @@ std::shared_ptr<NativeTensor> NativeTensor::where_op(const std::shared_ptr<Nativ
     const BroadcastPlan p_ab = make_broadcast_plan(a->shape, a->strides, b->shape, b->strides);
     const BroadcastPlan p_abc =
         make_broadcast_plan(cond->shape, cond->strides, p_ab.out_shape, p_ab.strides_a);
-    const std::vector<int64_t> &out_shape = p_abc.out_shape;
+    const ShapeVec &out_shape = p_abc.out_shape;
     const size_t ndim = out_shape.size();
     if (ndim > 6)
     {
@@ -30,7 +30,7 @@ std::shared_ptr<NativeTensor> NativeTensor::where_op(const std::shared_ptr<Nativ
 
     if (dev == -1)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, -1, common_dt);
+        auto out = make_intrusive<NativeTensor>(out_shape, -1, common_dt);
         if (out->numel == 0)
             return out;
         const uint8_t *c_raw = cond->cpu_raw_ptr();
@@ -69,21 +69,10 @@ std::shared_ptr<NativeTensor> NativeTensor::where_op(const std::shared_ptr<Nativ
     const auto st_af = align_strides_for_broadcast(a_f->shape, a_f->strides, out_shape);
     const auto st_bf = align_strides_for_broadcast(b_f->shape, b_f->strides, out_shape);
 
-    auto out_f = std::make_shared<NativeTensor>(out_shape, dev, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(out_shape, dev, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t offsetC;
-            uint32_t offsetA;
-            uint32_t offsetB;
-            uint32_t shape[6];
-            uint32_t strideC[6];
-            uint32_t strideA[6];
-            uint32_t strideB[6];
-        } pc{};
+        WhereParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.offsetC = static_cast<uint32_t>(cond_f->storage_offset);
@@ -98,15 +87,15 @@ std::shared_ptr<NativeTensor> NativeTensor::where_op(const std::shared_ptr<Nativ
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            dev, "where_kernel",
+            dev, KernelId::where_kernel,
             {cond_f->gpu_buf(), a_f->gpu_buf(), b_f->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc),
             groups);
     }
     return (common_dt == ScalarType::Float32) ? out_f : out_f->cast(common_dt);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::masked_fill(const std::shared_ptr<NativeTensor> &mask,
-                                                        float value) const
+IntrusivePtr<NativeTensor> NativeTensor::masked_fill(const IntrusivePtr<NativeTensor> &mask,
+                                                     float value) const
 {
     if (device_id != mask->device_id)
     {
@@ -125,7 +114,7 @@ std::shared_ptr<NativeTensor> NativeTensor::masked_fill(const std::shared_ptr<Na
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(shape, -1, dtype);
         if (out->numel == 0)
             return out;
         const uint8_t *x_raw = cpu_raw_ptr();
@@ -157,20 +146,10 @@ std::shared_ptr<NativeTensor> NativeTensor::masked_fill(const std::shared_ptr<Na
     const BroadcastPlan plan_f =
         make_broadcast_plan(x_f->shape, x_f->strides, m_f->shape, m_f->strides);
 
-    auto out_f = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            float fill_value;
-            uint32_t offsetX;
-            uint32_t offsetM;
-            uint32_t shape[6];
-            uint32_t strideX[6];
-            uint32_t strideM[6];
-        } pc{};
+        MaskedFillParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.fill_value = value;
@@ -184,14 +163,14 @@ std::shared_ptr<NativeTensor> NativeTensor::masked_fill(const std::shared_ptr<Na
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "masked_fill_kernel", {x_f->gpu_buf(), m_f->gpu_buf(), out_f->gpu_buf()},
-            &pc, sizeof(pc), groups);
+            device_id, KernelId::masked_fill_kernel,
+            {x_f->gpu_buf(), m_f->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::gather(int64_t dim,
-                                                   const std::shared_ptr<NativeTensor> &index) const
+IntrusivePtr<NativeTensor> NativeTensor::gather(int64_t dim,
+                                                const IntrusivePtr<NativeTensor> &index) const
 {
     if (device_id != index->device_id)
     {
@@ -215,7 +194,7 @@ std::shared_ptr<NativeTensor> NativeTensor::gather(int64_t dim,
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(index->shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(index->shape, -1, dtype);
         if (out->numel == 0)
             return out;
         const int32_t *i_ptr = reinterpret_cast<const int32_t *>(idx_i32->cpu_raw_ptr());
@@ -249,24 +228,10 @@ std::shared_ptr<NativeTensor> NativeTensor::gather(int64_t dim,
     }
 
     auto src_f = (dtype == ScalarType::Float32) ? shared_from_this() : cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(index->shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(index->shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -283,17 +248,17 @@ std::shared_ptr<NativeTensor> NativeTensor::gather(int64_t dim,
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "gather_kernel", {src_f->gpu_buf(), idx_i32->gpu_buf(), out_f->gpu_buf()},
-            &pc, sizeof(pc), groups);
+            device_id, KernelId::gather_kernel,
+            {src_f->gpu_buf(), idx_i32->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor> NativeTensor::scatter(int64_t dim,
-                                                    const std::shared_ptr<NativeTensor> &index,
-                                                    const std::shared_ptr<NativeTensor> &src,
-                                                    float scalar_val, bool use_scalar,
-                                                    bool accumulate) const
+IntrusivePtr<NativeTensor> NativeTensor::scatter(int64_t dim,
+                                                 const IntrusivePtr<NativeTensor> &index,
+                                                 const IntrusivePtr<NativeTensor> &src,
+                                                 float scalar_val, bool use_scalar,
+                                                 bool accumulate) const
 {
     if (device_id != index->device_id || (!use_scalar && (!src || device_id != src->device_id)))
     {
@@ -357,7 +322,7 @@ std::shared_ptr<NativeTensor> NativeTensor::scatter(int64_t dim,
     }
 
     auto dst_f = (dtype == ScalarType::Float32) ? force_contiguous() : cast(ScalarType::Float32);
-    std::shared_ptr<NativeTensor> src_f;
+    IntrusivePtr<NativeTensor> src_f;
     if (use_scalar)
     {
         src_f = dst_f; // dummy valid buffer binding
@@ -369,21 +334,7 @@ std::shared_ptr<NativeTensor> NativeTensor::scatter(int64_t dim,
 
     if (idx_i32->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(idx_i32->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -407,8 +358,8 @@ std::shared_ptr<NativeTensor> NativeTensor::scatter(int64_t dim,
     return (dtype == ScalarType::Float32) ? dst_f : dst_f->cast(dtype);
 }
 
-std::shared_ptr<NativeTensor>
-NativeTensor::index_select(int64_t dim, const std::shared_ptr<NativeTensor> &index) const
+IntrusivePtr<NativeTensor> NativeTensor::index_select(int64_t dim,
+                                                      const IntrusivePtr<NativeTensor> &index) const
 {
     if (device_id != index->device_id)
     {
@@ -426,12 +377,12 @@ NativeTensor::index_select(int64_t dim, const std::shared_ptr<NativeTensor> &ind
     }
 
     auto idx_i32 = ensure_int32_for_index(index);
-    std::vector<int64_t> out_shape = shape;
+    ShapeVec out_shape = shape;
     out_shape[nd] = idx_i32->shape[0];
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(out_shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(out_shape, -1, dtype);
         if (out->numel == 0)
             return out;
         const int32_t *i_ptr = reinterpret_cast<const int32_t *>(idx_i32->cpu_raw_ptr());
@@ -472,24 +423,10 @@ NativeTensor::index_select(int64_t dim, const std::shared_ptr<NativeTensor> &ind
     }
 
     auto src_f = (dtype == ScalarType::Float32) ? shared_from_this() : cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
     if (out_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(out_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -505,14 +442,14 @@ NativeTensor::index_select(int64_t dim, const std::shared_ptr<NativeTensor> &ind
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "index_select_kernel",
+            device_id, KernelId::index_select_kernel,
             {src_f->gpu_buf(), idx_i32->gpu_buf(), out_f->gpu_buf()}, &pc, sizeof(pc), groups);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-void NativeTensor::index_add_(int64_t dim, const std::shared_ptr<NativeTensor> &index,
-                              const std::shared_ptr<NativeTensor> &src, float alpha)
+void NativeTensor::index_add_(int64_t dim, const IntrusivePtr<NativeTensor> &index,
+                              const IntrusivePtr<NativeTensor> &src, float alpha)
 {
     if (device_id != index->device_id || device_id != src->device_id)
     {
@@ -585,21 +522,7 @@ void NativeTensor::index_add_(int64_t dim, const std::shared_ptr<NativeTensor> &
     auto src_f = (src->dtype == ScalarType::Float32) ? src : src->cast(ScalarType::Float32);
     if (src_f->numel > 0)
     {
-        struct
-        {
-            uint32_t total_elements;
-            uint32_t ndim;
-            uint32_t dim;
-            uint32_t dim_size_target;
-            uint32_t offsetA;
-            uint32_t offsetIdx;
-            uint32_t offsetB;
-            float scalar_val;
-            uint32_t shape[6];
-            uint32_t strideA[6];
-            uint32_t strideIdx[6];
-            uint32_t strideB[6];
-        } pc{};
+        GatherScatterParams pc{};
         pc.total_elements = static_cast<uint32_t>(src_f->numel);
         pc.ndim = static_cast<uint32_t>(ndim);
         pc.dim = static_cast<uint32_t>(nd);
@@ -617,8 +540,8 @@ void NativeTensor::index_add_(int64_t dim, const std::shared_ptr<NativeTensor> &
         }
         uint32_t groups = (pc.total_elements + 255u) / 256u;
         VulkanPipelineManager::instance().dispatch(
-            device_id, "index_add_kernel", {src_f->gpu_buf(), idx_i32->gpu_buf(), gpu_buf()}, &pc,
-            sizeof(pc), groups);
+            device_id, KernelId::index_add_kernel,
+            {src_f->gpu_buf(), idx_i32->gpu_buf(), gpu_buf()}, &pc, sizeof(pc), groups);
     }
 }
 

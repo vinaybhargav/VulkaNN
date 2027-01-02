@@ -3,7 +3,7 @@
 namespace vulkann
 {
 
-std::shared_ptr<NativeTensor> NativeTensor::scan_op(int64_t dim, uint32_t mode) const
+IntrusivePtr<NativeTensor> NativeTensor::scan_op(int64_t dim, uint32_t mode) const
 {
     const int64_t ndim = static_cast<int64_t>(shape.size());
     const int64_t nd = normalize_dim(dim, ndim);
@@ -19,7 +19,7 @@ std::shared_ptr<NativeTensor> NativeTensor::scan_op(int64_t dim, uint32_t mode) 
 
     if (device_id == -1)
     {
-        auto out = std::make_shared<NativeTensor>(cont->shape, -1, dtype);
+        auto out = make_intrusive<NativeTensor>(cont->shape, -1, dtype);
         const uint8_t *i_raw = cont->cpu_raw_ptr();
         uint8_t *o_raw = out->cpu_raw_ptr();
         for (uint32_t s = 0; s < total_slices; ++s)
@@ -40,29 +40,20 @@ std::shared_ptr<NativeTensor> NativeTensor::scan_op(int64_t dim, uint32_t mode) 
     }
 
     auto x_f = (cont->dtype == ScalarType::Float32) ? cont : cont->cast(ScalarType::Float32);
-    auto out_f = std::make_shared<NativeTensor>(cont->shape, device_id, ScalarType::Float32);
+    auto out_f = make_intrusive<NativeTensor>(cont->shape, device_id, ScalarType::Float32);
     if (total_slices > 0 && dim_sz > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices, dim_sz, inner, mode, dim_sz, static_cast<uint32_t>(x_f->storage_offset),
-             1u,           0u};
+        ScanSortParams pc{total_slices, dim_sz, inner,
+                          mode,         dim_sz, static_cast<uint32_t>(x_f->storage_offset),
+                          1u,           0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "scan_kernel", {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()}, &pc,
-            sizeof(pc), total_slices);
+            device_id, KernelId::scan_kernel, {x_f->gpu_buf(), out_f->gpu_buf(), out_f->gpu_buf()},
+            &pc, sizeof(pc), total_slices);
     }
     return (dtype == ScalarType::Float32) ? out_f : out_f->cast(dtype);
 }
 
-std::pair<std::shared_ptr<NativeTensor>, std::shared_ptr<NativeTensor>>
+std::pair<IntrusivePtr<NativeTensor>, IntrusivePtr<NativeTensor>>
 NativeTensor::sort_topk(int64_t dim, int64_t k, bool descending) const
 {
     const int64_t ndim = static_cast<int64_t>(shape.size());
@@ -83,13 +74,13 @@ NativeTensor::sort_topk(int64_t dim, int64_t k, bool descending) const
         inner *= static_cast<uint32_t>(cont->shape[d]);
     const uint32_t total_slices = outer * inner;
 
-    std::vector<int64_t> out_shape = cont->shape;
+    ShapeVec out_shape = cont->shape;
     out_shape[nd] = out_k;
 
     if (device_id == -1)
     {
-        auto out_v = std::make_shared<NativeTensor>(out_shape, -1, dtype);
-        auto out_i = std::make_shared<NativeTensor>(out_shape, -1, ScalarType::Int64);
+        auto out_v = make_intrusive<NativeTensor>(out_shape, -1, dtype);
+        auto out_i = make_intrusive<NativeTensor>(out_shape, -1, ScalarType::Int64);
         const uint8_t *i_raw = cont->cpu_raw_ptr();
         uint8_t *ov_raw = out_v->cpu_raw_ptr();
         int64_t *oi_ptr = reinterpret_cast<int64_t *>(out_i->cpu_raw_ptr());
@@ -127,31 +118,21 @@ NativeTensor::sort_topk(int64_t dim, int64_t k, bool descending) const
         pow2 <<= 1u;
 
     auto x_f = (cont->dtype == ScalarType::Float32) ? cont : cont->cast(ScalarType::Float32);
-    auto out_vf = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Float32);
-    auto out_i32 = std::make_shared<NativeTensor>(out_shape, device_id, ScalarType::Int32);
+    auto out_vf = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Float32);
+    auto out_i32 = make_intrusive<NativeTensor>(out_shape, device_id, ScalarType::Int32);
     if (total_slices > 0 && out_k > 0)
     {
-        struct
-        {
-            uint32_t total_slices;
-            uint32_t dim_size;
-            uint32_t inner_size;
-            uint32_t mode;
-            uint32_t out_k;
-            uint32_t src_offset;
-            uint32_t pad_pow2;
-            uint32_t _pad;
-        } pc{total_slices,
-             static_cast<uint32_t>(dim_sz),
-             inner,
-             descending ? 1u : 0u,
-             static_cast<uint32_t>(out_k),
-             static_cast<uint32_t>(x_f->storage_offset),
-             pow2,
-             0u};
+        ScanSortParams pc{total_slices,
+                          static_cast<uint32_t>(dim_sz),
+                          inner,
+                          descending ? 1u : 0u,
+                          static_cast<uint32_t>(out_k),
+                          static_cast<uint32_t>(x_f->storage_offset),
+                          pow2,
+                          0u};
         VulkanPipelineManager::instance().dispatch(
-            device_id, "sort_topk_kernel", {x_f->gpu_buf(), out_vf->gpu_buf(), out_i32->gpu_buf()},
-            &pc, sizeof(pc), total_slices);
+            device_id, KernelId::sort_topk_kernel,
+            {x_f->gpu_buf(), out_vf->gpu_buf(), out_i32->gpu_buf()}, &pc, sizeof(pc), total_slices);
     }
     auto out_v = (dtype == ScalarType::Float32) ? out_vf : out_vf->cast(dtype);
     auto out_i = out_i32->cast(ScalarType::Int64);

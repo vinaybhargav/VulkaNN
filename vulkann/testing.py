@@ -13,27 +13,32 @@ tuned so a *correct* implementation passes and a wrong one is caught; they are
 not a precision benchmark.
 """
 
-from typing import Any, Callable, List, Sequence, Tuple
+from __future__ import annotations
 
-import numpy as np
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from .autograd import no_grad
 from .tensor import Tensor
 
 
-def _to_numpy(value: Any) -> np.ndarray:
+def _to_numpy(value: Any) -> Any:
+    import numpy as np
+
     if isinstance(value, Tensor):
         return np.asarray(value.numpy(), dtype=np.float32)
     return np.asarray(value, dtype=np.float32)
 
 
-def _build(arrays: Sequence[np.ndarray], device: Any, requires_grad: bool) -> List[Tensor]:
+def _build(arrays: Sequence[Any], device: Any, requires_grad: bool) -> list[Tensor]:
     import vulkann
 
     return [vulkann.tensor(a, device=device, requires_grad=requires_grad) for a in arrays]
 
 
-def _scalar(fn: Callable, arrays: Sequence[np.ndarray], device: Any) -> float:
+def _scalar(fn: Callable, arrays: Sequence[Any], device: Any) -> float:
+    import numpy as np
+
     with no_grad():
         out = fn(*_build(arrays, device, requires_grad=False))
     if not isinstance(out, Tensor):
@@ -67,6 +72,8 @@ def gradcheck(
     """
     if not inputs:
         raise ValueError("gradcheck requires at least one input")
+
+    import numpy as np
 
     arrays = [_to_numpy(x) for x in inputs]
     tensors = _build(arrays, device, requires_grad=True)

@@ -1,8 +1,4 @@
-struct SoftmaxParams {
-    uint num_rows;
-    uint cols;
-    uint is_log_softmax; // 0: softmax, 1: log_softmax
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] SoftmaxParams pc;
 

@@ -10,15 +10,7 @@
 // Uses pure 32-bit word stores on dataOut so 1B, 2B, 4B, and 8B outputs
 // are completely race-free and require no 8-bit/16-bit/int64 extensions.
 
-struct CastParams {
-    uint total_elements;
-    uint src_dtype;
-    uint dst_dtype;
-    uint src_offset;
-    uint ndim;
-    uint shape[6];
-    uint src_stride[6];
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] CastParams pc;
 

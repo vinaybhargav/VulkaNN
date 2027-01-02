@@ -2,25 +2,7 @@
 //   - gemm_fp16: 64x64 tiled SIMT GEMM with fp16 storage and fp32 accumulation
 //   - matmul_coopmat_fp16: 16x16x16 VK_KHR_cooperative_matrix fp16 GEMM (fp16 storage, fp16/fp32 accum)
 
-struct GemmParams {
-    uint M;
-    uint N;
-    uint K;
-    uint batch_count;
-    uint strideA_b;
-    uint strideA_m;
-    uint strideA_k;
-    uint strideB_b;
-    uint strideB_k;
-    uint strideB_n;
-    uint strideC_b;
-    uint strideC_m;
-    uint strideC_n;
-    uint has_bias;
-    uint offsetA;
-    uint offsetB;
-    uint offsetC;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] GemmParams pc;
 

@@ -27,6 +27,8 @@ jobs:
             tar -xzf /tmp/slang.tar.gz -C /usr/local --strip-components=0
             ldconfig
             slangc -v
+          # Ensure /usr/local/lib (libslang-compiler.so) is visible to linker/auditwheel
+          CIBW_ENVIRONMENT_LINUX: "LD_LIBRARY_PATH=/usr/local/lib"
           # Exclude libvulkan.so.1 so the wheel dynamically links the host's Vulkan loader
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: "auditwheel repair --exclude libvulkan.so.1 -w {dest_dir} {wheel}"
 

@@ -1,14 +1,7 @@
 // Fused GroupNorm Forward & Backward Kernels.
 // Operates on [N, C, L] where G groups each have C_per_g = C / G channels.
 
-struct GroupNormParams {
-    uint N;
-    uint C;
-    uint G;
-    uint L;
-    float eps;
-    uint has_affine;
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> gnIn0;
 [[vk::binding(1, 0)]] StructuredBuffer<float> gnIn1;

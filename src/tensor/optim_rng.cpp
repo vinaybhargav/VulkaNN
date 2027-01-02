@@ -3,11 +3,11 @@
 namespace vulkann
 {
 
-void NativeTensor::adam_step_(const std::shared_ptr<NativeTensor> &grad,
-                              const std::shared_ptr<NativeTensor> &exp_avg,
-                              const std::shared_ptr<NativeTensor> &exp_avg_sq, float lr,
-                              float beta1, float beta2, float eps, float weight_decay,
-                              bool decoupled, int64_t step)
+void NativeTensor::adam_step_(const IntrusivePtr<NativeTensor> &grad,
+                              const IntrusivePtr<NativeTensor> &exp_avg,
+                              const IntrusivePtr<NativeTensor> &exp_avg_sq, float lr, float beta1,
+                              float beta2, float eps, float weight_decay, bool decoupled,
+                              int64_t step)
 {
     if (dtype != ScalarType::Float32 || !is_dense_zero_offset())
     {
@@ -70,29 +70,17 @@ void NativeTensor::adam_step_(const std::shared_ptr<NativeTensor> &grad,
     const uint32_t groups_x = std::min<uint32_t>(total_groups, 32768u);
     const uint32_t groups_y = (total_groups + groups_x - 1u) / groups_x;
 
-    struct
-    {
-        uint32_t numel;
-        uint32_t groups_x;
-        float lr;
-        float beta1;
-        float beta2;
-        float eps;
-        float weight_decay;
-        uint32_t decoupled;
-        float bias_c1;
-        float bias_c2;
-    } pc{static_cast<uint32_t>(numel), groups_x, lr,     beta1, beta2, eps, weight_decay,
-         decoupled ? 1u : 0u,          bias_c1,  bias_c2};
+    AdamParams pc{static_cast<uint32_t>(numel), groups_x, lr,     beta1, beta2, eps, weight_decay,
+                  decoupled ? 1u : 0u,          bias_c1,  bias_c2};
 
     VulkanPipelineManager::instance().dispatch(
-        device_id, "adam_step",
+        device_id, KernelId::adam_step,
         {gpu_buf(), grad->gpu_buf(), exp_avg->gpu_buf(), exp_avg_sq->gpu_buf()}, &pc, sizeof(pc),
         groups_x, groups_y);
 }
 
-void NativeTensor::sgd_step_(const std::shared_ptr<NativeTensor> &grad,
-                             const std::shared_ptr<NativeTensor> &momentum_buf, float lr,
+void NativeTensor::sgd_step_(const IntrusivePtr<NativeTensor> &grad,
+                             const IntrusivePtr<NativeTensor> &momentum_buf, float lr,
                              float momentum, float dampening, float weight_decay, bool nesterov,
                              bool first_step)
 {
@@ -112,9 +100,8 @@ void NativeTensor::sgd_step_(const std::shared_ptr<NativeTensor> &grad,
     if (dtype != ScalarType::Float32)
     {
         auto p_f32 = cast(ScalarType::Float32);
-        auto g_f32 = (grad->dtype == ScalarType::Float32) ? grad->force_contiguous()
-                                                          : grad->cast(ScalarType::Float32);
-        std::shared_ptr<NativeTensor> m_f32 = nullptr;
+        auto g_f32 = prepare_f32_dense(grad);
+        IntrusivePtr<NativeTensor> m_f32 = nullptr;
         if (momentum != 0.0f)
         {
             if (!momentum_buf || momentum_buf->device_id != device_id ||
@@ -122,9 +109,7 @@ void NativeTensor::sgd_step_(const std::shared_ptr<NativeTensor> &grad,
             {
                 throw std::runtime_error("sgd_step_: invalid momentum buffer");
             }
-            m_f32 = (momentum_buf->dtype == ScalarType::Float32)
-                        ? momentum_buf->force_contiguous()
-                        : momentum_buf->cast(ScalarType::Float32);
+            m_f32 = prepare_f32_dense(momentum_buf);
         }
         p_f32->sgd_step_(g_f32, m_f32, lr, momentum, dampening, weight_decay, nesterov, first_step);
         copy_from_native(p_f32->cast(dtype));
@@ -135,7 +120,7 @@ void NativeTensor::sgd_step_(const std::shared_ptr<NativeTensor> &grad,
         return;
     }
     auto grad_t = grad->force_contiguous();
-    std::shared_ptr<NativeTensor> mom_t = nullptr;
+    IntrusivePtr<NativeTensor> mom_t = nullptr;
     if (momentum != 0.0f)
     {
         if (!momentum_buf || momentum_buf->device_id != device_id || momentum_buf->numel != numel ||
@@ -173,29 +158,18 @@ void NativeTensor::sgd_step_(const std::shared_ptr<NativeTensor> &grad,
     const uint32_t groups_x = std::min<uint32_t>(total_groups, 32768u);
     const uint32_t groups_y = (total_groups + groups_x - 1u) / groups_x;
 
-    struct
-    {
-        uint32_t numel;
-        uint32_t groups_x;
-        float lr;
-        float momentum;
-        float dampening;
-        float weight_decay;
-        uint32_t nesterov;
-        uint32_t first_step;
-    } pc{static_cast<uint32_t>(numel),
-         groups_x,
-         lr,
-         momentum,
-         dampening,
-         weight_decay,
-         nesterov ? 1u : 0u,
-         first_step ? 1u : 0u};
+    SgdParams pc{static_cast<uint32_t>(numel),
+                 groups_x,
+                 lr,
+                 momentum,
+                 dampening,
+                 weight_decay,
+                 nesterov ? 1u : 0u,
+                 first_step ? 1u : 0u};
 
-    std::shared_ptr<VulkanBuffer> b_mom = mom_t ? mom_t->gpu_buf() : gpu_buf();
-    VulkanPipelineManager::instance().dispatch(device_id, "sgd_step",
-                                               {gpu_buf(), grad_t->gpu_buf(), b_mom}, &pc,
-                                               sizeof(pc), groups_x, groups_y);
+    VulkanPipelineManager::instance().dispatch(device_id, KernelId::sgd_step,
+                                               {gpu_buf(), grad_t->gpu_buf(), opt_gpu_buf(mom_t)},
+                                               &pc, sizeof(pc), groups_x, groups_y);
 }
 
 namespace
@@ -236,7 +210,7 @@ inline float uint_to_uniform01_cpu(uint32_t u)
 } // namespace
 
 void NativeTensor::random_philox_(uint32_t mode, float p1, float p2, uint64_t seed, uint32_t offset,
-                                  const std::shared_ptr<NativeTensor> &src)
+                                  const IntrusivePtr<NativeTensor> &src)
 {
     if (numel == 0)
         return;
@@ -247,13 +221,8 @@ void NativeTensor::random_philox_(uint32_t mode, float p1, float p2, uint64_t se
     if (dtype != ScalarType::Float32 || !is_dense_zero_offset() ||
         (src && (src->dtype != ScalarType::Float32 || !src->is_dense_zero_offset())))
     {
-        auto tmp = std::make_shared<NativeTensor>(shape, device_id, ScalarType::Float32);
-        std::shared_ptr<NativeTensor> src_f32 = nullptr;
-        if (src)
-        {
-            src_f32 = (src->dtype == ScalarType::Float32) ? src->force_contiguous()
-                                                          : src->cast(ScalarType::Float32);
-        }
+        auto tmp = make_intrusive<NativeTensor>(shape, device_id, ScalarType::Float32);
+        auto src_f32 = prepare_f32_dense_opt(src);
         tmp->random_philox_(mode, p1, p2, seed, offset, src_f32);
         copy_from_native(dtype == ScalarType::Float32 ? tmp : tmp->cast(dtype));
         return;
@@ -265,23 +234,14 @@ void NativeTensor::random_philox_(uint32_t mode, float p1, float p2, uint64_t se
 
     if (device_id >= 0)
     {
-        struct
-        {
-            uint32_t numel;
-            uint32_t seed_lo;
-            uint32_t seed_hi;
-            uint32_t offset;
-            float p1;
-            float p2;
-            uint32_t mode;
-        } pc{static_cast<uint32_t>(numel), seed_lo, seed_hi, offset, p1, p2, mode};
+        RandomParams pc{static_cast<uint32_t>(numel), seed_lo, seed_hi, offset, p1, p2, mode};
 
         uint32_t num_threads = (static_cast<uint32_t>(numel) + 3u) / 4u;
         uint32_t groups = (num_threads + 255u) / 256u;
-        std::shared_ptr<VulkanBuffer> b_in = src ? src->gpu_buf() : gpu_buf();
 
-        VulkanPipelineManager::instance().dispatch(device_id, "philox_rng", {b_in, gpu_buf()}, &pc,
-                                                   sizeof(pc), groups, 1, 1);
+        VulkanPipelineManager::instance().dispatch(device_id, KernelId::philox_rng,
+                                                   {opt_gpu_buf(src), gpu_buf()}, &pc, sizeof(pc),
+                                                   groups);
     }
     else
     {

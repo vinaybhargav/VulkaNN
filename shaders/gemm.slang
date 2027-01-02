@@ -18,27 +18,9 @@
 //   Both sA and sB are padded by +1 (`[BK][TILE + 1]`) so both row-wise and
 //   column-wise shared-memory writes are bank-conflict-free.
 
-using namespace linalg;
+#include "kernel_params.h"
 
-struct GemmParams {
-    uint M;
-    uint N;
-    uint K;
-    uint batch_count;
-    uint strideA_b;
-    uint strideA_m;
-    uint strideA_k;
-    uint strideB_b;
-    uint strideB_k;
-    uint strideB_n;
-    uint strideC_b;
-    uint strideC_m;
-    uint strideC_n;
-    uint has_bias;
-    uint offsetA;
-    uint offsetB;
-    uint offsetC;
-};
+using namespace linalg;
 
 [[vk::push_constant]] GemmParams pc;
 

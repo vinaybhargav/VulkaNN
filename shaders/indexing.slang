@@ -1,42 +1,6 @@
 // Conditional, Gather, Scatter, and Index-Select/Add Kernels (up to 6D).
 
-struct WhereParams {
-    uint total_elements;
-    uint ndim;
-    uint offsetC;
-    uint offsetA;
-    uint offsetB;
-    uint shape[6];
-    uint strideC[6];
-    uint strideA[6];
-    uint strideB[6];
-};
-
-struct MaskedFillParams {
-    uint total_elements;
-    uint ndim;
-    float fill_value;
-    uint offsetX;
-    uint offsetM;
-    uint shape[6];
-    uint strideX[6];
-    uint strideM[6];
-};
-
-struct GatherScatterParams {
-    uint total_elements;
-    uint ndim;
-    uint dim;
-    uint dim_size_target;
-    uint offsetA;
-    uint offsetIdx;
-    uint offsetB;
-    float scalar_val;
-    uint shape[6];
-    uint strideA[6];
-    uint strideIdx[6];
-    uint strideB[6];
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<uint> buf0;
 [[vk::binding(1, 0)]] StructuredBuffer<uint> buf1;

@@ -7,10 +7,7 @@
 //   gate(a) = GELU(a) = 0.5 * a * (1 + tanh(sqrt(2/pi) * (a + 0.044715 * a^3)))
 //   y = gate(a) * b
 
-struct GLUParams {
-    uint total_elements;
-    uint mode; // 0 = SwiGLU, 1 = GeGLU
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> gluIn0;  // a (fwd) or grad_out (bwd)
 [[vk::binding(1, 0)]] StructuredBuffer<float> gluIn1;  // b (fwd) or a (bwd)

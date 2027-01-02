@@ -1,9 +1,4 @@
-struct LayerNormParams {
-    uint num_rows;
-    uint cols;
-    float eps;
-    uint has_affine;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] LayerNormParams pc;
 

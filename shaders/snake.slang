@@ -14,19 +14,7 @@
 // Supports scalar frequency `a` as well as per-channel trainable `alpha`, `beta`, and `gamma`
 // in either linear scale (a = alpha, b = beta) or log-scale (a = exp(alpha), b = exp(beta)).
 
-struct SnakeParams {
-    uint total_elements; // outer_size * channels * inner_size
-    uint channels;       // C
-    uint inner_size;     // L (elements per channel slice; 1 if channel is last dim)
-    uint has_beta;       // 0 = b = a, 1 = independent beta
-    uint log_scale;      // 0 = linear parameter, 1 = exp(alpha), exp(beta)
-    uint is_scalar_a;    // 1 = use scalar_a, 0 = read alphaBuf[c]
-    uint mode;           // 0 = Snake/SnakeBeta, 1 = SnakeGamma, 2 = SnakeCos, 3 = SnakeRational, 4 = SnakeSinc
-    uint has_gamma;      // 1 = read phase shift gamma from snIn3 (forward) or pack after beta
-    float scalar_a;
-    float scalar_gamma;
-    float eps;
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> snIn0;
 [[vk::binding(1, 0)]] StructuredBuffer<float> snIn1;

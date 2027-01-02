@@ -6,16 +6,7 @@
 // Saves only O [B, H_q, S_q, D] and logsumexp L = m + log(l) [B, H_q, S_q] for backward.
 // Supports arbitrary head dimension D <= 128, causal masking, and Grouped-Query Attention (GQA).
 
-struct FlashAttnParams {
-    uint B;          // Batch size
-    uint H_q;        // Number of query heads
-    uint H_kv;       // Number of key/value heads (H_q % H_kv == 0)
-    uint S_q;        // Query sequence length
-    uint S_k;        // Key/Value sequence length
-    uint D;          // Head dimension (<= 128)
-    uint is_causal;  // 1 = causal mask (col > row + (S_k - S_q) masked to -inf)
-    float scale;     // 1.0 / sqrt(D)
-};
+#include "kernel_params.h"
 
 [[vk::binding(0, 0)]] StructuredBuffer<float> faIn0; // Q [B, H_q, S_q, D]
 [[vk::binding(1, 0)]] StructuredBuffer<float> faIn1; // K [B, H_kv, S_k, D]

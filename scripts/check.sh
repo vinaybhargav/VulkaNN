@@ -26,18 +26,14 @@ else
 fi
 
 CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DVULKANN_WERROR=ON -DPython_EXECUTABLE="$PY")
-if PYBIND11_DIR="$("$PY" -m pybind11 --cmakedir 2>/dev/null)" && [[ -n "$PYBIND11_DIR" ]]; then
-    CMAKE_ARGS+=(-Dpybind11_DIR="$PYBIND11_DIR")
+if NANOBIND_DIR="$("$PY" -m nanobind --cmake_dir 2>/dev/null)" && [[ -n "$NANOBIND_DIR" ]]; then
+    CMAKE_ARGS+=(-Dnanobind_DIR="$NANOBIND_DIR")
 fi
 
 echo "==> C++ backend (warnings are errors)"
 unset Python_ROOT_DIR Python2_ROOT_DIR Python3_ROOT_DIR
 cmake -S . -B build "${CMAKE_ARGS[@]}" >/dev/null
 cmake --build build -j"$(nproc 2>/dev/null || echo 4)"
-
-echo "==> Codec CLI"
-make -C tools clean >/dev/null
-make -C tools
 
 echo "==> Compute shaders (Slang -> SPIR-V)"
 shader_failed=0

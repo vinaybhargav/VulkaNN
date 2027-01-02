@@ -1,19 +1,4 @@
-struct AvgPool2dParams {
-    uint N;
-    uint C;
-    uint H_in;
-    uint W_in;
-    uint H_out;
-    uint W_out;
-    uint kH;
-    uint kW;
-    uint stride_h;
-    uint stride_w;
-    uint pad_h;
-    uint pad_w;
-    uint count_include_pad;
-    uint is_adaptive;
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] AvgPool2dParams pc;
 

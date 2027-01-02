@@ -1,6 +1,7 @@
-import numpy as np
+from __future__ import annotations
+
 import struct
-from typing import Dict, Any, Tuple
+from typing import Any, Tuple
 import vulkann as torch
 
 
@@ -12,6 +13,8 @@ class QuantizedLinearQ8:
     """
 
     def __init__(self, in_features: int, out_features: int, bias: bool = True):
+        import numpy as np
+
         self.in_features = in_features
         self.out_features = out_features
         self.has_bias = bias
@@ -23,6 +26,8 @@ class QuantizedLinearQ8:
 
     @classmethod
     def from_float_linear(cls, linear_module: torch.nn.Linear) -> "QuantizedLinearQ8":
+        import numpy as np
+
         qlinear = cls(
             linear_module.in_features,
             linear_module.out_features,
@@ -42,10 +47,12 @@ class QuantizedLinearQ8:
             qlinear.bias = linear_module.bias.numpy()
         return qlinear
 
-    def forward_cpu(self, x: np.ndarray) -> np.ndarray:
+    def forward_cpu(self, x: Any) -> Any:
         """
         Deterministic integer dot-product inference on CPU.
         """
+        import numpy as np
+
         # x: (..., in_features)
         # Cast to float32 using exact scale or integer accumulation
         # Exact integer accumulation: int8 x int8 or float32 x int8
@@ -61,6 +68,8 @@ class QuantizedLinearQ8:
         Header: in_features (uint32), out_features (uint32), has_bias (uint8), scale (float32)
         Body: raw int8 bytes for qweight + optional float32 bias
         """
+        import numpy as np
+
         header = struct.pack(
             ">IIBf", self.in_features, self.out_features, 1 if self.has_bias else 0, self.scale
         )
@@ -71,6 +80,8 @@ class QuantizedLinearQ8:
 
     @classmethod
     def deserialize(cls, data: bytes, offset: int = 0) -> Tuple["QuantizedLinearQ8", int]:
+        import numpy as np
+
         in_f, out_f, has_b, scale = struct.unpack_from(">IIBf", data, offset)
         offset += struct.calcsize(">IIBf")
 

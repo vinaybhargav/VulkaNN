@@ -9,12 +9,7 @@
 //     (0..7) steps along `d` and reduces in shared memory with a single barrier.
 //     Used when `inner >= 16` (e.g. bias gradients `grad_out.sum(dim=0)`).
 
-struct GenericReductionParams {
-    uint outer;
-    uint dim_size;
-    uint inner;
-    uint op_type; // 0: Sum, 1: Max, 2: Min
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] GenericReductionParams pc;
 

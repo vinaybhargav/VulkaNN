@@ -102,6 +102,7 @@ class Node:
         self.inputs = inputs
         self.outputs = outputs  # non-None for multi-output autograd.Function
         self.post_hook: Optional[Callable] = None
+        self._cpp_node = None
 
     def apply(self, *grad_outputs):
         res = self.backward_fn(*grad_outputs)
@@ -181,6 +182,157 @@ class Function:
         return outs[0] if single_out else outs
 
 
+def _tensor_dev_id(t) -> int:
+    return t._native.device_id
+
+
+def _node_to_cpp(node: Node, cpp_cache: dict, leaf_map: dict, post_hooks: list):
+    from . import _vulkann_backend as _backend
+    from .tensor import Device, Tensor
+
+    nid = id(node)
+    if nid in cpp_cache:
+        return cpp_cache[nid]
+
+    if node.post_hook is not None:
+        post_hooks.append(node)
+
+    if node._cpp_node is not None:
+        cn = node._cpp_node
+        cpp_cache[nid] = cn
+        for inp in node.inputs:
+            if inp.requires_grad and inp.is_leaf:
+                leaf_map[id(inp)] = inp
+            elif inp.grad_fn is not None:
+                _node_to_cpp(inp.grad_fn, cpp_cache, leaf_map, post_hooks)
+        return cn
+
+    inputs_meta = []
+    dev_id = -1
+    for inp in node.inputs:
+        if inp._native.device_id >= 0 and dev_id < 0:
+            dev_id = inp._native.device_id
+        if inp.requires_grad and inp.is_leaf:
+            lid = id(inp)
+            leaf_map[lid] = inp
+            inputs_meta.append((None, lid, 0, list(inp.shape), inp._native.device_id, True, True))
+        elif inp.grad_fn is not None and inp.requires_grad:
+            child_cn = _node_to_cpp(inp.grad_fn, cpp_cache, leaf_map, post_hooks)
+            out_nr = 0
+            if inp.grad_fn.outputs is not None:
+                for oi, o in enumerate(inp.grad_fn.outputs):
+                    if o is inp:
+                        out_nr = oi
+                        break
+            inputs_meta.append(
+                (child_cn, 0, out_nr, list(inp.shape), inp._native.device_id, True, False)
+            )
+        else:
+            inputs_meta.append((None, 0, 0, list(inp.shape), inp._native.device_id, False, False))
+
+    orig_fn = node.backward_fn
+    if node.outputs is not None:
+        import vulkann
+
+        out_reqs = [o.requires_grad for o in node.outputs]
+        out_refs = node.outputs
+
+        def _py_wrapper(native_grads):
+            py_grads = [
+                Tensor._from_native(
+                    ng, Device("cpu") if ng.device_id < 0 else Device(f"vk:{ng.device_id}"), False
+                )
+                if ng is not None
+                else (vulkann.zeros_like(o) if req else None)
+                for ng, req, o in zip(native_grads, out_reqs, out_refs)
+            ]
+            res = orig_fn(*py_grads)
+            if not isinstance(res, (list, tuple)):
+                res = (res,)
+            return [g._native if g is not None else None for g in res]
+
+        n_outs = len(node.outputs)
+    else:
+
+        def _py_wrapper(native_grads):
+            ng = native_grads[0]
+            if ng is not None:
+                g_dev = Device("cpu") if ng.device_id < 0 else Device(f"vk:{ng.device_id}")
+                g_t = Tensor._from_native(ng, g_dev, False)
+            else:
+                g_t = None
+            res = orig_fn(g_t)
+            if not isinstance(res, (list, tuple)):
+                res = (res,)
+            return [g._native if g is not None else None for g in res]
+
+        n_outs = 1
+
+    cn = _backend.make_py_node(node.name, _py_wrapper, dev_id, inputs_meta, n_outs)
+    cpp_cache[nid] = cn
+    return cn
+
+
+def make_inputs_meta(inputs):
+    """Build CppNode InputEdge metadata list for a Python op's input Tensors."""
+    cpp_cache = {}
+    leaf_map = {}
+    post_hooks = []
+    meta = []
+    for inp in inputs:
+        if inp.requires_grad and inp.is_leaf:
+            meta.append((None, id(inp), 0, list(inp.shape), inp._native.device_id, True, True))
+        elif inp.grad_fn is not None and inp.requires_grad:
+            cn = _node_to_cpp(inp.grad_fn, cpp_cache, leaf_map, post_hooks)
+            out_nr = 0
+            if inp.grad_fn.outputs is not None:
+                for oi, o in enumerate(inp.grad_fn.outputs):
+                    if o is inp:
+                        out_nr = oi
+                        break
+            meta.append((cn, 0, out_nr, list(inp.shape), inp._native.device_id, True, False))
+        else:
+            meta.append((None, 0, 0, list(inp.shape), inp._native.device_id, False, False))
+    return meta
+
+
+def _build_cpp_graph(root_tensors, grad_outputs):
+    cpp_cache = {}
+    leaf_map = {}
+    post_hooks = []
+
+    roots = []
+    for root, g in zip(root_tensors, grad_outputs):
+        if not root.requires_grad:
+            continue
+        cn = (
+            _node_to_cpp(root.grad_fn, cpp_cache, leaf_map, post_hooks)
+            if root.grad_fn is not None
+            else None
+        )
+        out_nr = 0
+        if root.grad_fn is not None and root.grad_fn.outputs is not None:
+            for oi, o in enumerate(root.grad_fn.outputs):
+                if o is root:
+                    out_nr = oi
+                    break
+        lid = id(root) if root.is_leaf else 0
+        if root.is_leaf:
+            leaf_map[lid] = root
+        roots.append(
+            (
+                cn,
+                out_nr,
+                lid,
+                root.is_leaf,
+                root.requires_grad,
+                root._native,
+                g._native if g is not None else None,
+            )
+        )
+    return roots, leaf_map, post_hooks
+
+
 def _run_backward(
     root_tensors: Sequence["Tensor"],
     grad_outputs: Optional[Sequence[Optional["Tensor"]]],
@@ -191,6 +343,54 @@ def _run_backward(
     accumulate_untargeted_leaves: bool = False,
 ):
     import vulkann
+
+    if not create_graph:
+        from . import _vulkann_backend as _backend
+        from .tensor import Tensor
+
+        if grad_outputs is None:
+            grad_outputs = [None] * len(root_tensors)
+
+        with _set_grad_enabled(False):
+            roots, leaf_map, post_hook_nodes = _build_cpp_graph(root_tensors, grad_outputs)
+            target_ids = [id(t) for t in target_inputs] if target_inputs is not None else []
+            for t in target_inputs or ():
+                if t.is_leaf:
+                    leaf_map[id(t)] = t
+
+            res = _backend.run_cpp_backward(
+                roots,
+                target_ids,
+                retain_graph,
+                allow_unused,
+                accumulate_untargeted_leaves,
+            )
+
+            accumulate_leaves = target_inputs is None
+            target_set = set(target_ids)
+            for lid, ng in res["leaf_grads"].items():
+                leaf = leaf_map.get(lid)
+                if leaf is None or ng is None:
+                    continue
+                if accumulate_leaves or (accumulate_untargeted_leaves and lid not in target_set):
+                    g_t = Tensor._from_native(ng, leaf.device, False)
+                    if leaf.grad is None:
+                        leaf.grad = g_t if g_t._native.is_dense_zero_offset() else g_t.clone()
+                    else:
+                        leaf.grad = leaf.grad + g_t
+
+            for hn in post_hook_nodes:
+                if hn.post_hook is not None:
+                    hn.post_hook()
+                if not retain_graph:
+                    hn.post_hook = None
+
+            if target_inputs is not None:
+                return tuple(
+                    Tensor._from_native(ng, t.device, False) if ng is not None else None
+                    for ng, t in zip(res["target_grads"], target_inputs)
+                )
+            return None
 
     with _set_grad_enabled(create_graph):
         grads = {}
@@ -243,9 +443,7 @@ def _run_backward(
                 if not any(o in grads for o in node.outputs):
                     continue
                 g_outs = [
-                    grads[o]
-                    if o in grads
-                    else (vulkann.zeros_like(o) if o.requires_grad else None)
+                    grads[o] if o in grads else (vulkann.zeros_like(o) if o.requires_grad else None)
                     for o in node.outputs
                 ]
                 input_grads = node.backward_fn(*g_outs)

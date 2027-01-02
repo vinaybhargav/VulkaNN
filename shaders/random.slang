@@ -1,15 +1,7 @@
 // Stateless counter-based Philox-4x32-7 PRNG for GPU uniform, normal, and
 // zero-mask-memory Dropout forward/backward.
 
-struct RandomParams {
-    uint numel;
-    uint seed_lo;
-    uint seed_hi;
-    uint offset;
-    float p1;     // low (uniform), mean (normal), p (dropout)
-    float p2;     // high (uniform), std (normal), inv_keep = 1/(1-p) (dropout)
-    uint mode;    // 0: uniform, 1: normal, 2: dropout
-};
+#include "kernel_params.h"
 
 [[vk::push_constant]] RandomParams pc;
 
