@@ -3,6 +3,8 @@ VulkaNN Tensor Implementation
 Hardware-accelerated tensor abstraction backed by Vulkan SPIR-V compute.
 """
 
+from __future__ import annotations
+
 import math as _math
 import os
 import struct
